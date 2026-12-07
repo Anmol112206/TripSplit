@@ -16,13 +16,19 @@ const queryClient = new QueryClient({
   },
 });
 
-function parseInitialRoute(): { joinCode: string | null; tripId: string | null } {
+function parseInitialRoute(): {
+  joinCode: string | null;
+  tripId: string | null;
+  email: string | null;
+} {
   const path = window.location.pathname;
+  const params = new URLSearchParams(window.location.search);
+  const email = params.get('email');
   const joinMatch = /^\/join\/([A-Za-z0-9]+)/.exec(path);
-  if (joinMatch) return { joinCode: joinMatch[1].toUpperCase(), tripId: null };
+  if (joinMatch) return { joinCode: joinMatch[1].toUpperCase(), tripId: null, email };
   const tripMatch = /^\/trip\/([A-Za-z0-9-]+)/.exec(path);
-  if (tripMatch) return { joinCode: null, tripId: tripMatch[1] };
-  return { joinCode: null, tripId: null };
+  if (tripMatch) return { joinCode: null, tripId: tripMatch[1], email };
+  return { joinCode: null, tripId: null, email };
 }
 
 function TripSplitApp() {
@@ -81,6 +87,7 @@ function TripSplitApp() {
     return (
       <AuthScreen
         pendingJoinCode={pendingJoinCode}
+        prefillEmail={initial.email}
         onAuthenticated={(u) => setUser(u)}
       />
     );

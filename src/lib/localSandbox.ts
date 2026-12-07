@@ -25,6 +25,7 @@ import type {
   Stop,
   TravelMode,
   Trip,
+  TripInvite,
   VaultAttachment,
 } from '../types/domain';
 
@@ -40,8 +41,10 @@ export interface SandboxUser {
 }
 
 export interface SandboxDatabase {
+  profiles: Array<{ userId: string; email: string; displayName: string; password: string }>;
   trips: Trip[];
   members: Member[];
+  invites: TripInvite[];
   upiSecrets: Record<string, string>; // memberId -> upiId
   stops: Stop[];
   legs: Leg[];
@@ -82,8 +85,10 @@ function maskUpi(upi: string | null | undefined): string | null {
 
 function emptyDb(): SandboxDatabase {
   return {
+    profiles: [],
     trips: [],
     members: [],
+    invites: [],
     upiSecrets: {},
     stops: [],
     legs: [],
@@ -201,6 +206,112 @@ function requireActiveMember(db: SandboxDatabase, tripId: string, userId: string
 }
 
 export const sandboxApi = {
+  signUpEmail(email: string, password: string, displayName: string): SandboxUser {
+    const db = loadDb();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = displayName.trim() || cleanEmail.split('@')[0];
+    if (db.profiles.some((p) => p.email === cleanEmail)) {
+      throw new Error('An account with this email already exists.');
+    }
+    const userId = `user-${cleanEmail.replace(/[^a-z0-9]/g, '')}-${Date.now().toString(36)}`;
+    db.profiles.push({ userId, email: cleanEmail, displayName: cleanName, password });
+    // Claim any pending invites
+    for (const inv of db.invites) {
+      if (inv.status === 'pending' && inv.email.toLowerCase() === cleanEmail) {
+        const trip = db.trips.find((t) => t.id === inv.tripId);
+        if (trip && !db.members.some((m) => m.tripId === trip.id && m.userId === userId)) {
+          const startMs = Date.parse(`${trip.startDate}T00:00:00`);
+          db.members.push({
+            id: uuid(),
+            tripId: trip.id,
+            userId,
+            displayName: cleanName,
+            email: cleanEmail,
+            role: 'member',
+            upiId: null,
+            joinedAt: new Date().toISOString(),
+            eligibleFrom: Date.now() <= startMs ? null : new Date().toISOString(),
+            leftAt: null,
+            isActive: true,
+          });
+        }
+        inv.status = 'accepted';
+      }
+    }
+    saveDb(db);
+    return { id: userId, displayName: cleanName, email: cleanEmail, isAnonymous: false };
+  },
+
+  signInEmail(email: string, password: string): SandboxUser {
+    const db = loadDb();
+    const cleanEmail = email.trim().toLowerCase();
+    const prof = db.profiles.find((p) => p.email === cleanEmail && p.password === password);
+    if (!prof) throw new Error('Invalid email or password.');
+    return { id: prof.userId, displayName: prof.displayName, email: prof.email, isAnonymous: false };
+  },
+
+  inviteMemberByEmail(tripId: string, userId: string, email: string): { status: 'added' | 'invited'; joinCode: string; email: string; displayName?: string } {
+    const db = loadDb();
+    const actor = requireActiveMember(db, tripId, userId);
+    const trip = db.trips.find((t) => t.id === tripId);
+    if (!trip) throw new Error('Trip not found.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) throw new Error('Enter a valid email address.');
+
+    const prof = db.profiles.find((p) => p.email === cleanEmail);
+    if (prof) {
+      if (db.members.some((m) => m.tripId === tripId && m.userId === prof.userId)) {
+        throw new Error('This user is already a member of the trip.');
+      }
+      const startMs = Date.parse(`${trip.startDate}T00:00:00`);
+      const memberId = uuid();
+      db.members.push({
+        id: memberId,
+        tripId,
+        userId: prof.userId,
+        displayName: prof.displayName,
+        email: cleanEmail,
+        role: 'member',
+        upiId: null,
+        joinedAt: new Date().toISOString(),
+        eligibleFrom: Date.now() <= startMs ? null : new Date().toISOString(),
+        leftAt: null,
+        isActive: true,
+      });
+      addAudit(db, tripId, actor.id, 'member_added_by_email', 'member', memberId, null, { email: cleanEmail });
+      saveDb(db, tripId);
+      return { status: 'added', joinCode: trip.joinCode, email: cleanEmail, displayName: prof.displayName };
+    }
+
+    const existingInv = db.invites.find(
+      (i) => i.tripId === tripId && i.status === 'pending' && i.email.toLowerCase() === cleanEmail,
+    );
+    if (!existingInv) {
+      const invId = uuid();
+      db.invites.push({
+        id: invId,
+        tripId,
+        email: cleanEmail,
+        invitedByMemberId: actor.id,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      });
+      addAudit(db, tripId, actor.id, 'member_invited_by_email', 'trip_invite', invId, null, { email: cleanEmail });
+      saveDb(db, tripId);
+    }
+    return { status: 'invited', joinCode: trip.joinCode, email: cleanEmail };
+  },
+
+  cancelTripInvite(tripId: string, userId: string, inviteId: string) {
+    const db = loadDb();
+    const actor = requireActiveMember(db, tripId, userId);
+    const inv = db.invites.find((i) => i.id === inviteId && i.tripId === tripId);
+    if (!inv) throw new Error('Invite not found.');
+    inv.status = 'cancelled';
+    addAudit(db, tripId, actor.id, 'trip_invite_cancelled', 'trip_invite', inviteId);
+    saveDb(db, tripId);
+  },
+
   listMyTrips(userId: string): Trip[] {
     const db = loadDb();
     const myTripIds = new Set(
@@ -734,6 +845,7 @@ export const sandboxApi = {
     return {
       trip,
       members,
+      invites: db.invites.filter((i) => i.tripId === tripId && i.status === 'pending'),
       stops,
       legs,
       expenses,

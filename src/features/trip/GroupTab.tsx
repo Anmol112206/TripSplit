@@ -9,6 +9,7 @@ import {
   FileText,
   History,
   Lock,
+  Mail,
   MapPin,
   MessageCircle,
   Navigation,
@@ -114,6 +115,7 @@ export function GroupTab({
   const {
     trip,
     members,
+    invites,
     stops,
     legs,
     expenses,
@@ -144,6 +146,8 @@ export function GroupTab({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState('');
+  const [inviteNotice, setInviteNotice] = useState<string | null>(null);
 
   // Profile modal
   const [profileOpen, setProfileOpen] = useState(false);
@@ -986,10 +990,117 @@ export function GroupTab({
       {subTab === 'members' && (
         <div className="space-y-4">
           <Card className="space-y-3">
-            <h3 className="text-base font-bold text-slate-900">Invite Friends</h3>
+            <h3 className="text-base font-bold text-slate-900">Invite or Add by Email</h3>
+            {canEdit && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setError(null);
+                  setInviteNotice(null);
+                  setBusy(true);
+                  try {
+                    const res = await dataService.inviteMemberByEmail(
+                      user,
+                      trip.id,
+                      inviteEmail,
+                    );
+                    setInviteEmail('');
+                    setInviteNotice(
+                      res.status === 'added'
+                        ? `${res.displayName ?? res.email} was added directly to the trip and is now visible to everyone.`
+                        : `Invited ${res.email}. They appear under Pending Invites and will join automatically when they sign up, or share the mail link below.`,
+                    );
+                    onRefresh();
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : 'Could not add/invite user.',
+                    );
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="flex flex-wrap gap-2"
+              >
+                <input
+                  type="email"
+                  required
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="friend@example.com"
+                  className={`${inputCls} flex-1 min-w-[200px]`}
+                />
+                <Button type="submit" loading={busy}>
+                  <Mail className="h-4 w-4" />
+                  Add / Invite
+                </Button>
+              </form>
+            )}
+
+            {inviteNotice && (
+              <div className="rounded-xl border border-teal-200 bg-teal-50 p-2.5 text-xs text-teal-950">
+                {inviteNotice}
+              </div>
+            )}
+
+            {invites.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-xs font-semibold text-slate-600">
+                  Pending Email Invites ({invites.length})
+                </div>
+                {invites.map((inv) => {
+                  const mailLink = `${window.location.origin}/join/${trip.joinCode}?email=${encodeURIComponent(inv.email)}`;
+                  const mailtoHref = `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent(`Join "${trip.name}" on TripSplit`)}&body=${encodeURIComponent(`Hi! Join our trip "${trip.name}" (${trip.origin} -> ${trip.destination}) on TripSplit using this link: ${mailLink}\n\nOr enter join code: ${trip.joinCode}`)}`;
+                  return (
+                    <div
+                      key={inv.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-2.5 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-slate-900">{inv.email}</span>{' '}
+                        <Badge tone="amber">Pending sign-up</Badge>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <a
+                          href={mailtoHref}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-teal-300 bg-white px-2.5 font-medium text-teal-800 hover:bg-teal-50"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                          Send Mail Link
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => navigator.clipboard.writeText(mailLink)}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy Link
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              dataService
+                                .cancelTripInvite(user, trip.id, inv.id)
+                                .then(onRefresh)
+                                .catch((e) =>
+                                  setError(e instanceof Error ? e.message : 'Cancel failed'),
+                                )
+                            }
+                            className="inline-flex min-h-9 items-center rounded-lg border border-red-200 bg-white px-2.5 font-medium text-red-700 hover:bg-red-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3">
               <div>
-                <div className="text-xs text-slate-500">Join Code</div>
+                <div className="text-xs text-slate-500">Shareable Join Code</div>
                 <div className="font-mono text-lg font-bold tracking-widest text-teal-800">
                   {trip.joinCode}
                 </div>
@@ -1047,6 +1158,7 @@ export function GroupTab({
                         {!m.isActive && <Badge tone="red">Left</Badge>}
                       </div>
                       <div className="text-xs text-slate-500">
+                        {m.email ? `${m.email} · ` : ''}
                         {m.eligibleFrom
                           ? `Eligible from ${new Date(m.eligibleFrom).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`
                           : 'Eligible from trip start'}

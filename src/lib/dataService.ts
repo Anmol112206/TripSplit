@@ -25,6 +25,7 @@ import type {
   Stop,
   TravelMode,
   Trip,
+  TripInvite,
   VaultAttachment,
 } from '../types/domain';
 
@@ -39,6 +40,7 @@ export interface AppUser {
 export interface TripBundle {
   trip: Trip;
   members: Member[];
+  invites: TripInvite[];
   stops: Stop[];
   legs: Leg[];
   expenses: Expense[];
@@ -65,7 +67,7 @@ export function setAuthMode(mode: 'supabase' | 'sandbox'): void {
 }
 
 // ----------------------------------------------------------------------------
-// Auth operations
+// Auth operations (Email + Password & Guest — no OAuth)
 // ----------------------------------------------------------------------------
 export async function getCurrentUser(): Promise<AppUser | null> {
   if (isSandboxActive() || !supabase) {
@@ -88,6 +90,97 @@ export async function getCurrentUser(): Promise<AppUser | null> {
     email: data.user.email,
     mode: 'supabase',
   };
+}
+
+export async function signUpWithEmail(params: {
+  email: string;
+  password: string;
+  displayName: string;
+}): Promise<{ user: AppUser | null; needsEmailConfirmation: boolean }> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanName = params.displayName.trim() || cleanEmail.split('@')[0];
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (params.password.length < 6) {
+    throw new Error('Password must be at least 6 characters.');
+  }
+
+  if (isSandboxActive() || !supabase) {
+    const u = sandboxApi.signUpEmail(cleanEmail, params.password, cleanName);
+    setSandboxUser(u);
+    return { user: { ...u, mode: 'sandbox' }, needsEmailConfirmation: false };
+  }
+
+  setAuthMode('supabase');
+  const { data, error } = await supabase.auth.signUp({
+    email: cleanEmail,
+    password: params.password,
+    options: {
+      data: { display_name: cleanName },
+      emailRedirectTo: window.location.origin,
+    },
+  });
+  if (error) throw error;
+  if (!data.user) throw new Error('Sign-up failed.');
+
+  if (!data.session) {
+    return { user: null, needsEmailConfirmation: true };
+  }
+
+  await supabase.rpc('rpc_sync_my_profile', { p_display_name: cleanName });
+  return {
+    user: {
+      id: data.user.id,
+      displayName: cleanName,
+      isAnonymous: false,
+      email: data.user.email ?? cleanEmail,
+      mode: 'supabase',
+    },
+    needsEmailConfirmation: false,
+  };
+}
+
+export async function signInWithEmail(params: {
+  email: string;
+  password: string;
+}): Promise<AppUser> {
+  const cleanEmail = params.email.trim().toLowerCase();
+  if (!cleanEmail || !params.password) {
+    throw new Error('Enter both email and password.');
+  }
+
+  if (isSandboxActive() || !supabase) {
+    const u = sandboxApi.signInEmail(cleanEmail, params.password);
+    setSandboxUser(u);
+    return { ...u, mode: 'sandbox' };
+  }
+
+  setAuthMode('supabase');
+  const { data, error } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: params.password,
+  });
+  if (error || !data.user) throw error ?? new Error('Invalid email or password.');
+
+  const meta = data.user.user_metadata ?? {};
+  const displayName =
+    (meta.display_name as string) || data.user.email?.split('@')[0] || 'Traveler';
+
+  await supabase.rpc('rpc_sync_my_profile', { p_display_name: displayName });
+
+  return {
+    id: data.user.id,
+    displayName,
+    isAnonymous: false,
+    email: data.user.email ?? cleanEmail,
+    mode: 'supabase',
+  };
+}
+
+export async function syncMyProfile(user: AppUser): Promise<void> {
+  if (user.mode === 'sandbox' || !supabase || user.isAnonymous) return;
+  await supabase.rpc('rpc_sync_my_profile', { p_display_name: user.displayName });
 }
 
 export async function signInGuest(displayName: string): Promise<AppUser> {
@@ -132,29 +225,6 @@ export async function switchSandboxPersona(displayName: string): Promise<AppUser
   return { ...user, mode: 'sandbox' };
 }
 
-export async function signInWithGoogle(): Promise<void> {
-  if (!supabase) {
-    throw new Error('Configure VITE_SUPABASE_ANON_KEY to use Google Sign-In.');
-  }
-  setAuthMode('supabase');
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: { redirectTo: window.location.origin },
-  });
-  if (error) throw error;
-}
-
-export async function linkGoogleAccount(): Promise<void> {
-  if (!supabase || isSandboxActive()) {
-    throw new Error('Google linking is available when connected to Supabase.');
-  }
-  const { error } = await supabase.auth.linkIdentity({
-    provider: 'google',
-    options: { redirectTo: window.location.origin },
-  });
-  if (error) throw error;
-}
-
 export async function signOutUser(): Promise<void> {
   setSandboxUser(null);
   if (supabase && !isSandboxActive()) {
@@ -163,7 +233,7 @@ export async function signOutUser(): Promise<void> {
 }
 
 // ----------------------------------------------------------------------------
-// Row mappers for Supabase snake_case -> TypeScript camelCase
+// Row mappers
 // ----------------------------------------------------------------------------
 function mapTrip(r: Record<string, unknown>): Trip {
   return {
@@ -191,6 +261,7 @@ function mapMember(r: Record<string, unknown>): Member {
     tripId: String(r.trip_id),
     userId: r.user_id ? String(r.user_id) : '',
     displayName: String(r.display_name),
+    email: r.email ? String(r.email) : null,
     role: r.role as MemberRole,
     upiId: r.upi_id_masked ? String(r.upi_id_masked) : null,
     joinedAt: String(r.joined_at),
@@ -238,6 +309,7 @@ export const dataService = {
     if (user.mode === 'sandbox' || !supabase) {
       return sandboxApi.listMyTrips(user.id);
     }
+    await syncMyProfile(user);
     const { data, error } = await supabase
       .from('trips')
       .select('*')
@@ -298,6 +370,44 @@ export const dataService = {
     return { tripId: String((data as Record<string, unknown>).trip_id) };
   },
 
+  async inviteMemberByEmail(
+    user: AppUser,
+    tripId: string,
+    email: string,
+  ): Promise<{
+    status: 'added' | 'invited';
+    email: string;
+    joinCode: string;
+    displayName?: string;
+  }> {
+    if (user.mode === 'sandbox' || !supabase) {
+      return sandboxApi.inviteMemberByEmail(tripId, user.id, email);
+    }
+    const { data, error } = await supabase.rpc('rpc_invite_member_by_email', {
+      p_trip_id: tripId,
+      p_email: email,
+    });
+    if (error) throw error;
+    const res = data as Record<string, unknown>;
+    return {
+      status: res.status as 'added' | 'invited',
+      email: String(res.email),
+      joinCode: String(res.join_code),
+      displayName: res.display_name ? String(res.display_name) : undefined,
+    };
+  },
+
+  async cancelTripInvite(user: AppUser, tripId: string, inviteId: string) {
+    if (user.mode === 'sandbox' || !supabase) {
+      sandboxApi.cancelTripInvite(tripId, user.id, inviteId);
+      return;
+    }
+    const { error } = await supabase.rpc('rpc_cancel_trip_invite', {
+      p_invite_id: inviteId,
+    });
+    if (error) throw error;
+  },
+
   async seedDemoTrip(user: AppUser): Promise<{ tripId: string }> {
     if (user.mode === 'sandbox' || !supabase) {
       return sandboxApi.seedDemoTrip(user.id, user.displayName);
@@ -317,6 +427,7 @@ export const dataService = {
     const [
       tripRes,
       membersRes,
+      invitesRes,
       stopsRes,
       legsRes,
       expensesRes,
@@ -331,6 +442,12 @@ export const dataService = {
     ] = await Promise.all([
       supabase.from('trips').select('*').eq('id', tripId).single(),
       supabase.from('members').select('*').eq('trip_id', tripId).order('joined_at'),
+      supabase
+        .from('trip_invites')
+        .select('*')
+        .eq('trip_id', tripId)
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false }),
       supabase.from('stops').select('*').eq('trip_id', tripId).order('order_key'),
       supabase.from('legs').select('*').eq('trip_id', tripId),
       supabase
@@ -377,14 +494,40 @@ export const dataService = {
       supabase.from('live_locations').select('*').eq('trip_id', tripId),
     ]);
 
-    if (tripRes.error) throw tripRes.error;
-    if (membersRes.error) throw membersRes.error;
+    const firstErr =
+      tripRes.error ||
+      membersRes.error ||
+      invitesRes.error ||
+      stopsRes.error ||
+      legsRes.error ||
+      expensesRes.error ||
+      crRes.error ||
+      paymentsRes.error ||
+      commentsRes.error ||
+      auditRes.error ||
+      attachmentsRes.error ||
+      pollsRes.error ||
+      rallyRes.error ||
+      locRes.error;
+    if (firstErr) throw firstErr;
 
     const members = (membersRes.data ?? []).map((r) =>
       mapMember(r as Record<string, unknown>),
     );
     const myMember = members.find((m) => m.userId === user.id);
     if (!myMember) throw new Error('You are not a member of this trip.');
+
+    const invites: TripInvite[] = (invitesRes.data ?? []).map((r) => {
+      const row = r as Record<string, unknown>;
+      return {
+        id: String(row.id),
+        tripId: String(row.trip_id),
+        email: String(row.email),
+        invitedByMemberId: String(row.invited_by_member_id),
+        status: row.status as TripInvite['status'],
+        createdAt: String(row.created_at),
+      };
+    });
 
     const expenses: Expense[] = (expensesRes.data ?? []).map((r) => {
       const row = r as Record<string, unknown>;
@@ -601,6 +744,7 @@ export const dataService = {
     return {
       trip: mapTrip(tripRes.data as Record<string, unknown>),
       members,
+      invites,
       stops: (stopsRes.data ?? []).map((r) => mapStop(r as Record<string, unknown>)),
       legs: (legsRes.data ?? []).map((r) => mapLeg(r as Record<string, unknown>)),
       expenses,
@@ -622,6 +766,7 @@ export const dataService = {
     }
     const tripScopedTables = [
       'members',
+      'trip_invites',
       'stops',
       'legs',
       'expenses',
@@ -1088,7 +1233,6 @@ export const dataService = {
   async uploadReceiptFile(user: AppUser, tripId: string, file: File): Promise<string> {
     if (file.size > 5 * 1024 * 1024) throw new Error('Receipt must be 5 MB or smaller.');
     if (user.mode === 'sandbox' || !supabase) {
-      // Reuse vault blob store for receipt preview in sandbox
       const key = `${tripId}/receipt-${Date.now()}-${file.name}`;
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const r = new FileReader();

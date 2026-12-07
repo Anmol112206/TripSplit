@@ -5,7 +5,7 @@ TripSplit is a collaborative, mobile-first multi-stop trip planner and shared ex
 ## Features Implemented
 
 ### Core Requirements
-- **Trips & Group Membership**: Create trips with origin, destination, dates, currency, and optional budget; invite by shareable `/join/:code` link or 6-character code; anonymous guest sign-in with display name + Google sign-in & account linking.
+- **Trips & Group Membership**: Create trips with origin, destination, dates, currency, and optional budget; invite by shareable `/join/:code` link, 6-character code, or directly add/invite teammates by email (`mailto:` invite link + automatic claiming); email + password sign-up/sign-in and quick guest sign-in.
 - **Late Joiners & Early Leavers**: Members joining before the trip start date are eligible from the beginning (including advance bookings); later joiners are eligible from their join timestamp; members marked as left are not charged after their exit time, and later expenses are re-split atomically with a before-and-after preview.
 - **Multi-Stop Route & Travel Modes**: Add, edit, delete, reorder (drag-and-drop and up/down buttons), and insert stops anywhere in the middle via `order_key`; optimistic `version` locking prevents concurrent overwrite loss; per-leg travel modes (`car`, `bus`, `train`, `flight`, `bike`, `walking`).
 - **Quick-Add Expenses**: Mobile-first quick-add sheet with smart defaults (today → now, other dates → 12:00, payer → current user, eligible members preselected, ineligible members greyed out with reason), upfront fixed-cost flag, equal & exact splits, and category/status filters.
@@ -58,7 +58,7 @@ TripSplit is a collaborative, mobile-first multi-stop trip planner and shared ex
    npm run db:status
    npm run db:studio
    ```
-3. In Supabase Authentication settings, enable **Anonymous Sign-Ins** and **Google** provider (do not use email magic links).
+3. In Supabase Authentication settings, enable **Email** provider (disable **Confirm email** for instant sign-up without hitting the 2/hr built-in SMTP limit) and **Anonymous Sign-Ins** (do not use email magic links or OAuth).
 4. Run locally:
    ```bash
    npm install

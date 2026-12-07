@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { Compass, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import { Compass, Lock, Mail, ShieldCheck, Sparkles, User, Users } from 'lucide-react';
 import { Button, Card, ErrorState, InputLabel, inputCls } from '../../components/ui';
 import {
   setAuthMode,
   signInGuest,
-  signInWithGoogle,
+  signInWithEmail,
+  signUpWithEmail,
   type AppUser,
 } from '../../lib/dataService';
 import { isSupabaseConfigured, supabaseProjectUrl } from '../../lib/supabase';
@@ -12,24 +13,62 @@ import { isSupabaseConfigured, supabaseProjectUrl } from '../../lib/supabase';
 export function AuthScreen({
   onAuthenticated,
   pendingJoinCode,
+  prefillEmail,
 }: {
   onAuthenticated: (user: AppUser) => void;
   pendingJoinCode?: string | null;
+  prefillEmail?: string | null;
 }) {
-  const [name, setName] = useState('');
+  const [authTab, setAuthTab] = useState<'signin' | 'signup'>(
+    prefillEmail ? 'signup' : 'signin',
+  );
+  const [email, setEmail] = useState(prefillEmail ?? '');
+  const [password, setPassword] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [guestName, setGuestName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function handleEmailSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      if (isSupabaseConfigured) setAuthMode('supabase');
+      if (authTab === 'signup') {
+        const res = await signUpWithEmail({ email, password, displayName });
+        if (res.needsEmailConfirmation) {
+          setNotice(
+            'Account created! Check your email inbox to confirm your address before signing in (or disable "Confirm email" in Supabase Authentication -> Providers -> Email for instant sign-up).',
+          );
+          setAuthTab('signin');
+        } else if (res.user) {
+          onAuthenticated(res.user);
+        }
+      } else {
+        const user = await signInWithEmail({ email, password });
+        onAuthenticated(user);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleGuestSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     setLoading(true);
     try {
       if (isSupabaseConfigured) setAuthMode('supabase');
-      const user = await signInGuest(name);
+      const user = await signInGuest(guestName);
       onAuthenticated(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed');
+      setError(err instanceof Error ? err.message : 'Guest sign-in failed.');
     } finally {
       setLoading(false);
     }
@@ -40,22 +79,11 @@ export function AuthScreen({
     setLoading(true);
     try {
       setAuthMode('sandbox');
-      const user = await signInGuest(name.trim() || 'Aman');
+      const user = await signInGuest(guestName.trim() || displayName.trim() || 'Aman');
       onAuthenticated(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open sandbox');
     } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleGoogle() {
-    setError(null);
-    setLoading(true);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Google sign-in failed');
       setLoading(false);
     }
   }
@@ -80,54 +108,133 @@ export function AuthScreen({
         )}
 
         <Card className="space-y-4">
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('signin');
+                setError(null);
+              }}
+              className={`min-h-10 rounded-lg text-xs font-semibold transition ${
+                authTab === 'signin'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthTab('signup');
+                setError(null);
+              }}
+              className={`min-h-10 rounded-lg text-xs font-semibold transition ${
+                authTab === 'signup'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Create Account
+            </button>
+          </div>
+
           {error && <ErrorState message={error} />}
 
-          <form onSubmit={handleGuestSubmit} className="space-y-3">
+          {notice && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-950">
+              {notice}
+            </div>
+          )}
+
+          <form onSubmit={handleEmailSubmit} className="space-y-3">
+            {authTab === 'signup' && (
+              <div>
+                <InputLabel htmlFor="auth-name">Full / Display name</InputLabel>
+                <div className="relative">
+                  <User className="pointer-events-none absolute top-3.5 left-3 h-4 w-4 text-slate-400" />
+                  <input
+                    id="auth-name"
+                    type="text"
+                    required
+                    maxLength={60}
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="e.g., Aman Agarwal"
+                    className={`${inputCls} pl-9`}
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
-              <InputLabel htmlFor="guest-name">Your display name</InputLabel>
-              <input
-                id="guest-name"
-                type="text"
-                required
-                maxLength={60}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Aman"
-                className={inputCls}
-              />
+              <InputLabel htmlFor="auth-email">Email address</InputLabel>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute top-3.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  id="auth-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className={`${inputCls} pl-9`}
+                />
+              </div>
+            </div>
+
+            <div>
+              <InputLabel htmlFor="auth-pass">Password</InputLabel>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute top-3.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  id="auth-pass"
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  className={`${inputCls} pl-9`}
+                />
+              </div>
             </div>
 
             <Button type="submit" className="w-full" loading={loading}>
-              {isSupabaseConfigured ? 'Continue as Guest' : 'Enter Local Sandbox as Guest'}
+              {authTab === 'signup' ? 'Create Account & Continue' : 'Sign In with Email'}
             </Button>
           </form>
 
-          {isSupabaseConfigured ? (
-            <>
-              <div className="relative py-1 text-center text-xs text-slate-400">
-                <span className="bg-white px-2">or</span>
-                <div className="absolute inset-x-0 top-1/2 -z-10 border-t border-slate-200" />
-              </div>
+          <div className="relative py-1 text-center text-xs text-slate-400">
+            <span className="bg-white px-2">or quick guest access</span>
+            <div className="absolute inset-x-0 top-1/2 -z-10 border-t border-slate-200" />
+          </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                onClick={handleGoogle}
-                disabled={loading}
-              >
-                Continue with Google
-              </Button>
-            </>
-          ) : (
+          <form onSubmit={handleGuestSubmit} className="flex gap-2">
+            <input
+              aria-label="Guest display name"
+              type="text"
+              required
+              maxLength={60}
+              value={guestName}
+              onChange={(e) => setGuestName(e.target.value)}
+              placeholder="Guest name (e.g., Neha)"
+              className={inputCls}
+            />
+            <Button type="submit" variant="outline" loading={loading} className="shrink-0">
+              Guest
+            </Button>
+          </form>
+
+          {!isSupabaseConfigured && (
             <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               <p className="font-semibold">Supabase anon key not set in environment</p>
               <p>
-                Project URL detected:{' '}
+                Project URL:{' '}
                 <span className="font-mono break-all">{supabaseProjectUrl || '(none)'}</span>.
                 Add <code className="font-mono">VITE_SUPABASE_ANON_KEY</code> in{' '}
-                <code className="font-mono">.env.local</code> (and run{' '}
-                <code className="font-mono">npm run db:deploy</code> via Prisma) to enable live multi-device sync &amp; Google sign-in.
+                <code className="font-mono">.env.local</code> and run{' '}
+                <code className="font-mono">npm run db:deploy</code>.
               </p>
               <Button
                 type="button"
@@ -137,7 +244,7 @@ export function AuthScreen({
                 onClick={handleSandboxEnter}
               >
                 <Sparkles className="h-4 w-4 text-teal-700" />
-                Try Full Interactive Demo Sandbox
+                Try Local Sandbox
               </Button>
             </div>
           )}
@@ -151,8 +258,8 @@ export function AuthScreen({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-3">
             <Users className="mb-1 h-4 w-4 text-teal-700" />
-            <div className="font-semibold text-slate-900">Late Joiners &amp; Exits</div>
-            <div>Only charged from join time to exit time automatically.</div>
+            <div className="font-semibold text-slate-900">Invite by Email</div>
+            <div>Add teammates by email so trips appear on everyone&apos;s account.</div>
           </div>
         </div>
       </div>

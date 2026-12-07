@@ -24,7 +24,6 @@ import {
 } from '../../components/ui';
 import {
   dataService,
-  linkGoogleAccount,
   signOutUser,
   switchSandboxPersona,
   type AppUser,
@@ -171,6 +170,7 @@ export function TripsHome({
               <div className="text-base font-bold text-slate-900">TripSplit</div>
               <div className="text-xs text-slate-500">
                 Signed in as <span className="font-medium text-slate-800">{user.displayName}</span>
+                {user.email ? ` (${user.email})` : ''}
                 {user.mode === 'sandbox' && ' · Sandbox'}
               </div>
             </div>
@@ -191,25 +191,6 @@ export function TripsHome({
       </header>
 
       <main className="mx-auto max-w-4xl space-y-5 px-4 pt-5">
-        {user.isAnonymous && user.mode === 'supabase' && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50 p-3.5 text-sm text-teal-950">
-            <div>
-              <span className="font-semibold">Using guest session.</span> Link Google so clearing your browser won&apos;t lose your trips.
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                linkGoogleAccount().catch((e) =>
-                  setActionError(e instanceof Error ? e.message : 'Failed to link Google'),
-                )
-              }
-            >
-              Link Google
-            </Button>
-          </div>
-        )}
-
         {user.mode === 'sandbox' && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
             <div className="flex items-center gap-2">

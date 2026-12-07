@@ -59,6 +59,7 @@ export interface Member {
   tripId: string;
   userId: string;
   displayName: string;
+  email?: string | null;
   role: MemberRole;
   upiId: string | null;
   joinedAt: string; // ISO timestamp
@@ -270,4 +271,13 @@ export interface LiveLocation {
   lng: number;
   accuracyMeters: number | null;
   updatedAt: string;
+}
+
+export interface TripInvite {
+  id: string;
+  tripId: string;
+  email: string;
+  invitedByMemberId: string;
+  status: 'pending' | 'accepted' | 'cancelled';
+  createdAt: string;
 }

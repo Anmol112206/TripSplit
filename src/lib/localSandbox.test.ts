@@ -244,4 +244,36 @@ describe('PRD End-to-End Checks (Sandbox API)', () => {
     sandboxApi.reopenTrip(tripId, 'u-aman');
     expect(sandboxApi.fetchTripBundle(tripId, 'u-aman').liveLocations).toHaveLength(0);
   });
+
+  it('supports email sign-up/sign-in and adding/inviting members by email', () => {
+    const aman = sandboxApi.signUpEmail('aman@test.com', 'secret123', 'Aman');
+    const riya = sandboxApi.signUpEmail('riya@test.com', 'secret123', 'Riya');
+    const { tripId } = sandboxApi.createTrip(aman.id, {
+      name: 'Email Trip',
+      origin: 'Delhi',
+      destination: 'Manali',
+      startDate: '2026-12-07',
+      endDate: '2026-12-10',
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
+      displayName: 'Aman',
+    });
+
+    // Registered user Riya is added directly and visible to Aman
+    const addRes = sandboxApi.inviteMemberByEmail(tripId, aman.id, 'riya@test.com');
+    expect(addRes.status).toBe('added');
+    expect(sandboxApi.fetchTripBundle(tripId, aman.id).members).toHaveLength(2);
+    expect(sandboxApi.listMyTrips(riya.id)).toHaveLength(1);
+
+    // Unregistered user Neha gets a visible pending invite, then auto-joins on sign-up
+    const invRes = sandboxApi.inviteMemberByEmail(tripId, aman.id, 'neha@test.com');
+    expect(invRes.status).toBe('invited');
+    expect(sandboxApi.fetchTripBundle(tripId, aman.id).invites).toHaveLength(1);
+
+    const neha = sandboxApi.signUpEmail('neha@test.com', 'secret123', 'Neha');
+    expect(sandboxApi.listMyTrips(neha.id)).toHaveLength(1);
+    const bAfter = sandboxApi.fetchTripBundle(tripId, aman.id);
+    expect(bAfter.invites).toHaveLength(0);
+    expect(bAfter.members.some((m) => m.email === 'neha@test.com')).toBe(true);
+  });
 });

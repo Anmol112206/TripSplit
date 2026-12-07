@@ -38,8 +38,32 @@ model Trip {
   polls          Poll[]
   rallyPins      RallyPin[]
   liveLocations  LiveLocation[]
+  invites        TripInvite[]
 
   @@map("trips")
+}
+
+model Profile {
+  userId      String   @id @map("user_id") @db.Uuid
+  email       String
+  displayName String   @map("display_name")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("profiles")
+}
+
+model TripInvite {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tripId            String   @map("trip_id") @db.Uuid
+  email             String
+  invitedByMemberId String   @map("invited_by_member_id") @db.Uuid
+  status            String   @default("pending")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  trip      Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  invitedBy Member @relation(fields: [invitedByMemberId], references: [id], onDelete: Cascade)
+
+  @@map("trip_invites")
 }
 
 model Member {
@@ -47,6 +71,7 @@ model Member {
   tripId       String    @map("trip_id") @db.Uuid
   userId       String?   @map("user_id") @db.Uuid
   displayName  String    @map("display_name")
+  email        String?
   role         String    @default("member")
   upiIdMasked  String?   @map("upi_id_masked")
   joinedAt     DateTime  @default(now()) @map("joined_at") @db.Timestamptz(6)
@@ -73,6 +98,7 @@ model Member {
   rallyPins        RallyPin[]
   rallyResponses   RallyResponse[]
   liveLocation     LiveLocation?
+  sentInvites      TripInvite[]
 
   @@unique([tripId, userId])
   @@index([tripId], map: "idx_members_trip")
