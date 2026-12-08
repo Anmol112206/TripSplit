@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import {
   ArrowDown,
@@ -27,6 +27,7 @@ import {
   inputCls,
 } from '../../components/ui';
 import { dataService, type AppUser, type TripBundle } from '../../lib/dataService';
+import { geocodePlaceOnce } from '../../lib/geocode';
 import type { Stop, TravelMode, VaultAttachment } from '../../types/domain';
 
 const TRAVEL_MODES: Array<{
@@ -41,23 +42,6 @@ const TRAVEL_MODES: Array<{
   { id: 'bike', label: 'Bike', icon: Bike },
   { id: 'walking', label: 'Walk', icon: Footprints },
 ];
-
-async function geocodePlaceOnce(place: string): Promise<{ lat: number; lng: number } | null> {
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(place)}`,
-      { headers: { Accept: 'application/json' } },
-    );
-    if (!res.ok) return null;
-    const arr = (await res.json()) as Array<{ lat: string; lon: string }>;
-    if (!arr.length) return null;
-    const lat = Number.parseFloat(arr[0].lat);
-    const lng = Number.parseFloat(arr[0].lon);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
-  } catch {
-    return null;
-  }
-}
 
 function RouteLeafletMap({
   stops,
@@ -82,6 +66,9 @@ function RouteLeafletMap({
       Number.isFinite(s.lng),
   );
   const missingCoordsCount = stops.length - coordsStops.length;
+  const coordsSignature = stops
+    .map((s) => `${s.id}:${s.place}:${s.lat ?? ''}:${s.lng ?? ''}`)
+    .join('|');
 
   useEffect(() => {
     const el = containerRef.current;
@@ -104,14 +91,20 @@ function RouteLeafletMap({
 
       const latLngs: L.LatLngTuple[] = coordsStops.map((s) => [s.lat, s.lng]);
       coordsStops.forEach((s, idx) => {
+        const isFirst = idx === 0;
+        const isLast = idx === coordsStops.length - 1 && coordsStops.length > 1;
         L.circleMarker([s.lat, s.lng], {
-          radius: 8,
-          color: '#0f766e',
-          weight: 2,
-          fillColor: '#14b8a6',
+          radius: isFirst || isLast ? 9 : 8,
+          color: isFirst ? '#047857' : isLast ? '#be185d' : '#0f766e',
+          weight: 2.5,
+          fillColor: isFirst ? '#10b981' : isLast ? '#ec4899' : '#14b8a6',
           fillOpacity: 0.95,
         })
-          .bindTooltip(`${idx + 1}. ${s.place}`, { permanent: false, direction: 'top' })
+          .bindTooltip(`${idx + 1}. ${s.place}`, {
+            permanent: coordsStops.length <= 6,
+            direction: 'top',
+            offset: [0, -6],
+          })
           .bindPopup(`<strong>${idx + 1}. ${s.place}</strong>`)
           .addTo(map);
       });
@@ -145,7 +138,9 @@ function RouteLeafletMap({
       mapRef.current?.remove();
       mapRef.current = null;
     };
-  }, [stops]);
+    // coordsSignature encodes exact stop ids, names, and coordinates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [coordsSignature]);
 
   if (mapError) {
     return (
@@ -216,6 +211,80 @@ export function RouteTab({
   >({});
   const [pendingLegId, setPendingLegId] = useState<string | null>(null);
   const [locatingStops, setLocatingStops] = useState(false);
+  const [resolvedCoords, setResolvedCoords] = useState<
+    Record<string, { lat: number; lng: number }>
+  >({});
+  const autoAttemptedRef = useRef<Set<string>>(new Set());
+  const persistedStopKeysRef = useRef<Set<string>>(new Set());
+  const latestRef = useRef({ stops, user, onRefresh });
+  latestRef.current = { stops, user, onRefresh };
+
+  const stopsWithCoords = useMemo(
+    () =>
+      stops.map((s) => {
+        if (s.lat !== null && s.lng !== null) return s;
+        const resolved = resolvedCoords[`${s.id}:${s.place.trim()}`];
+        return resolved ? { ...s, lat: resolved.lat, lng: resolved.lng } : s;
+      }),
+    [stops, resolvedCoords],
+  );
+
+  const missingKey = stops
+    .filter((s) => s.lat === null || s.lng === null)
+    .map((s) => `${s.id}:${s.place.trim()}:v${s.version}`)
+    .join('|');
+
+  // Automatically geocode stops missing coordinates (e.g., origin & destination created at trip start)
+  useEffect(() => {
+    const missing = latestRef.current.stops.filter(
+      (s) =>
+        (s.lat === null || s.lng === null) &&
+        !autoAttemptedRef.current.has(`${s.id}:${s.place.trim()}`),
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    async function autoResolveAndSave() {
+      let savedAny = false;
+      for (const s of missing) {
+        if (cancelled) return;
+        const key = `${s.id}:${s.place.trim()}`;
+        const geo = await geocodePlaceOnce(s.place);
+        if (cancelled || !geo) continue;
+
+        autoAttemptedRef.current.add(key);
+        setResolvedCoords((prev) => (prev[key] ? prev : { ...prev, [key]: geo }));
+
+        if (canEdit && !persistedStopKeysRef.current.has(key)) {
+          try {
+            await dataService.saveStop(latestRef.current.user, trip.id, {
+              stopId: s.id,
+              orderKey: s.orderKey,
+              place: s.place,
+              arrivalAt: s.arrivalAt,
+              departureAt: s.departureAt,
+              stayDuration: s.stayDuration,
+              notes: s.notes,
+              lat: geo.lat,
+              lng: geo.lng,
+              expectedVersion: s.version,
+            });
+            persistedStopKeysRef.current.add(key);
+            savedAny = true;
+          } catch {
+            // Even if persistence skips due to concurrent version change, local resolvedCoords still plots the map
+          }
+        }
+      }
+      if (savedAny && !cancelled) {
+        latestRef.current.onRefresh();
+      }
+    }
+    autoResolveAndSave();
+    return () => {
+      cancelled = true;
+    };
+  }, [missingKey, canEdit, trip.id]);
 
   useEffect(() => {
     setLocalLegOverrides((prev) => {
@@ -431,7 +500,7 @@ export function RouteTab({
         {showMap && (
           <div className="xl:order-2 xl:col-span-5 xl:sticky xl:top-20">
             <RouteLeafletMap
-              stops={stops}
+              stops={stopsWithCoords}
               canEdit={canEdit}
               onLocateMissing={handleLocateMissingStops}
               locating={locatingStops}

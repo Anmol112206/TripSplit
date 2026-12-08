@@ -335,6 +335,8 @@ export const sandboxApi = {
       displayName: string;
       upiId?: string;
       budgetMinor?: number | null;
+      originCoords?: { lat: number; lng: number } | null;
+      destinationCoords?: { lat: number; lng: number } | null;
     },
   ): { tripId: string; joinCode: string } {
     const db = loadDb();
@@ -389,8 +391,8 @@ export const sandboxApi = {
         departureAt: null,
         stayDuration: null,
         notes: null,
-        lat: null,
-        lng: null,
+        lat: input.originCoords?.lat ?? null,
+        lng: input.originCoords?.lng ?? null,
         version: 1,
         updatedAt: now,
       },
@@ -403,8 +405,8 @@ export const sandboxApi = {
         departureAt: null,
         stayDuration: null,
         notes: null,
-        lat: null,
-        lng: null,
+        lat: input.destinationCoords?.lat ?? null,
+        lng: input.destinationCoords?.lng ?? null,
         version: 1,
         updatedAt: now,
       },

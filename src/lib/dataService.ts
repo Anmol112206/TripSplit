@@ -1,3 +1,4 @@
+import { geocodePlaceWithTimeout } from './geocode';
 import { isSupabaseConfigured, supabase } from './supabase';
 import {
   getSandboxUser,
@@ -341,8 +342,17 @@ export const dataService = {
       budgetMinor?: number | null;
     },
   ): Promise<{ tripId: string }> {
+    const [originCoords, destinationCoords] = await Promise.all([
+      geocodePlaceWithTimeout(input.origin, 2200),
+      geocodePlaceWithTimeout(input.destination, 2200),
+    ]);
+
     if (user.mode === 'sandbox' || !supabase) {
-      return sandboxApi.createTrip(user.id, input);
+      return sandboxApi.createTrip(user.id, {
+        ...input,
+        originCoords,
+        destinationCoords,
+      });
     }
     const { data, error } = await supabase.rpc('rpc_create_trip', {
       p_name: input.name,
@@ -357,7 +367,40 @@ export const dataService = {
       p_budget_minor: input.budgetMinor ?? null,
     });
     if (error) throw toError(error);
-    return { tripId: String((data as Record<string, unknown>).trip_id) };
+    const tripId = String((data as Record<string, unknown>).trip_id);
+
+    if (originCoords || destinationCoords) {
+      try {
+        const { data: createdStops } = await supabase
+          .from('stops')
+          .select('id, order_key, place, version')
+          .eq('trip_id', tripId)
+          .order('order_key');
+        const rows = createdStops ?? [];
+        const updates: Array<{ row: (typeof rows)[number]; coords: { lat: number; lng: number } }> = [];
+        if (rows[0] && originCoords) updates.push({ row: rows[0], coords: originCoords });
+        if (rows[1] && destinationCoords) updates.push({ row: rows[1], coords: destinationCoords });
+        for (const item of updates) {
+          await supabase.rpc('rpc_save_stop', {
+            p_trip_id: tripId,
+            p_stop_id: item.row.id,
+            p_order_key: item.row.order_key,
+            p_place: item.row.place,
+            p_arrival_at: null,
+            p_departure_at: null,
+            p_stay_duration: null,
+            p_notes: null,
+            p_lat: item.coords.lat,
+            p_lng: item.coords.lng,
+            p_expected_version: item.row.version,
+          });
+        }
+      } catch {
+        // Non-fatal: RouteTab also auto-resolves any remaining stops missing coordinates.
+      }
+    }
+
+    return { tripId };
   },
 
   async joinTripByCode(
