@@ -107,6 +107,17 @@ const KNOWN_PLACES: Record<string, { lat: number; lng: number }> = {
   bali: { lat: -8.3405, lng: 115.092 },
 };
 
+function isValidCoords(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
 async function fetchOpenMeteo(query: string): Promise<{ lat: number; lng: number } | null> {
   try {
     const res = await fetch(
@@ -118,7 +129,7 @@ async function fetchOpenMeteo(query: string): Promise<{ lat: number; lng: number
     };
     const first = data.results?.[0];
     if (!first) return null;
-    return Number.isFinite(first.latitude) && Number.isFinite(first.longitude)
+    return isValidCoords(first.latitude, first.longitude)
       ? { lat: first.latitude, lng: first.longitude }
       : null;
   } catch {
@@ -137,7 +148,7 @@ async function fetchNominatim(query: string): Promise<{ lat: number; lng: number
     if (!arr.length) return null;
     const lat = Number.parseFloat(arr[0].lat);
     const lng = Number.parseFloat(arr[0].lon);
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    return isValidCoords(lat, lng) ? { lat, lng } : null;
   } catch {
     return null;
   }
@@ -155,14 +166,14 @@ async function fetchPhoton(query: string): Promise<{ lat: number; lng: number } 
     const coords = data.features?.[0]?.geometry?.coordinates;
     if (!coords || coords.length < 2) return null;
     const [lng, lat] = coords;
-    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    return isValidCoords(lat, lng) ? { lat, lng } : null;
   } catch {
     return null;
   }
 }
 
 async function lookupPlaceUncached(place: string): Promise<{ lat: number; lng: number } | null> {
-  const cleaned = place.trim();
+  const cleaned = place.trim().slice(0, 120);
   if (!cleaned) return null;
 
   const lower = cleaned.toLowerCase();
@@ -194,7 +205,7 @@ async function lookupPlaceUncached(place: string): Promise<{ lat: number; lng: n
 export async function geocodePlaceOnce(
   place: string,
 ): Promise<{ lat: number; lng: number } | null> {
-  const cleaned = place.trim();
+  const cleaned = place.trim().slice(0, 120);
   if (!cleaned) return null;
 
   const key = cleaned.toLowerCase();
@@ -225,6 +236,6 @@ export async function geocodePlaceWithTimeout(
 ): Promise<{ lat: number; lng: number } | null> {
   return Promise.race([
     geocodePlaceOnce(place),
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs)),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
   ]);
 }

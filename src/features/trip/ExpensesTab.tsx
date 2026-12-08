@@ -618,7 +618,11 @@ export function ExpensesTab({
       {error && <ErrorState message={error} />}
 
       {actionNotice && (
-        <div className="flex items-center gap-2 rounded-2xl border border-teal-200 bg-teal-50 p-3 text-xs font-medium text-teal-950">
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center gap-2 rounded-2xl border border-teal-200 bg-teal-50 p-3 text-xs font-medium text-teal-950"
+        >
           <ShieldAlert className="h-4 w-4 shrink-0 text-teal-700" />
           <span>{actionNotice}</span>
         </div>

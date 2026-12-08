@@ -163,6 +163,12 @@ export function TripsHome({
 
   return (
     <div className="min-h-screen w-full pb-14">
+      <a
+        href="#trips-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-teal-700 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to trips
+      </a>
       <header className="sticky top-0 z-20 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-[1600px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-10">
           <div className="flex items-center gap-3">
@@ -196,7 +202,7 @@ export function TripsHome({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1600px] space-y-6 px-4 pt-6 sm:px-6 lg:px-10">
+      <main id="trips-main" className="mx-auto w-full max-w-[1600px] space-y-6 px-4 pt-6 sm:px-6 lg:px-10">
         {user.mode === 'sandbox' && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
             <div className="flex items-center gap-2">

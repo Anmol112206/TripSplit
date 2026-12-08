@@ -1,0 +1,35 @@
+name: TripSplit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate Prisma schema
+        run: npm run db:validate
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Unit & component tests with coverage
+        run: npm run test:coverage
+
+      - name: Production bundle build
+        run: npm run build

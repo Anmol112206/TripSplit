@@ -6,8 +6,16 @@ import {
 } from './money';
 import type { Expense, Member, Payment, Trip } from '../types/domain';
 
-function csvEscape(value: string | number | null | undefined): string {
-  const s = String(value ?? '');
+/**
+ * Escapes CSV values and prevents spreadsheet formula injection (CWE-1236)
+ * while keeping valid numeric negative balances unprefixed.
+ */
+export function csvEscape(value: string | number | null | undefined): string {
+  let s = String(value ?? '');
+  const isNegativeDecimal = /^-\d+(\.\d+)?$/.test(s);
+  if (/^[=+@\t\r]/.test(s) || (s.startsWith('-') && !isNegativeDecimal)) {
+    s = `'${s}`;
+  }
   if (/[",\n\r]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }

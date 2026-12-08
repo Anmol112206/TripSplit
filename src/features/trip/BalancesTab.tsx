@@ -4,6 +4,7 @@ import {
   BarElement,
   CategoryScale,
   Chart as ChartJS,
+  Filler,
   Legend,
   LinearScale,
   LineElement,
@@ -63,9 +64,20 @@ ChartJS.register(
   PointElement,
   Tooltip,
   Legend,
+  Filler,
 );
 ChartJS.defaults.color = '#334155';
 ChartJS.defaults.borderColor = 'rgba(15, 23, 42, 0.08)';
+
+const BAR_CHART_OPTIONS = {
+  responsive: true,
+  plugins: { legend: { position: 'bottom' as const } },
+};
+
+const LINE_CHART_OPTIONS = {
+  responsive: true,
+  plugins: { legend: { display: false } },
+};
 
 export function BalancesTab({
   user,
@@ -874,7 +886,7 @@ export function BalancesTab({
                 </h4>
                 <Bar
                   data={paidVsConsumedData}
-                  options={{ responsive: true, plugins: { legend: { position: 'bottom' } } }}
+                  options={BAR_CHART_OPTIONS}
                 />
               </Card>
 
@@ -884,7 +896,7 @@ export function BalancesTab({
                 </h4>
                 <Line
                   data={dailyData}
-                  options={{ responsive: true, plugins: { legend: { display: false } } }}
+                  options={LINE_CHART_OPTIONS}
                 />
               </Card>
             </div>

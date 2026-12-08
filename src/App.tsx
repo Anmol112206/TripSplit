@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LoadingState } from './components/ui';
 import { AuthScreen } from './features/auth/AuthScreen';
-import { TripShell } from './features/trip/TripShell';
-import { TripsHome } from './features/trips/TripsHome';
 import { getCurrentUser, type AppUser } from './lib/dataService';
 import { supabase } from './lib/supabase';
+
+const TripShell = lazy(() =>
+  import('./features/trip/TripShell').then((m) => ({ default: m.TripShell })),
+);
+const TripsHome = lazy(() =>
+  import('./features/trips/TripsHome').then((m) => ({ default: m.TripsHome })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -95,22 +100,26 @@ function TripSplitApp() {
 
   if (activeTripId) {
     return (
-      <TripShell
-        user={user}
-        tripId={activeTripId}
-        onUserChanged={(u) => setUser(u)}
-        onBack={backToTrips}
-      />
+      <Suspense fallback={<LoadingState message="Loading trip workspace…" />}>
+        <TripShell
+          user={user}
+          tripId={activeTripId}
+          onUserChanged={(u) => setUser(u)}
+          onBack={backToTrips}
+        />
+      </Suspense>
     );
   }
 
   return (
-    <TripsHome
-      user={user}
-      onUserChanged={(u) => setUser(u)}
-      onOpenTrip={openTrip}
-      initialJoinCode={pendingJoinCode}
-    />
+    <Suspense fallback={<LoadingState message="Loading trips…" />}>
+      <TripsHome
+        user={user}
+        onUserChanged={(u) => setUser(u)}
+        onOpenTrip={openTrip}
+        initialJoinCode={pendingJoinCode}
+      />
+    </Suspense>
   );
 }
 

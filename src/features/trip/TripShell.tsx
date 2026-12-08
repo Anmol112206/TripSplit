@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -31,10 +31,20 @@ import {
   type QueuedExpense,
 } from '../../lib/offlineQueue';
 import type { VaultAttachment } from '../../types/domain';
-import { BalancesTab } from './BalancesTab';
-import { ExpensesTab } from './ExpensesTab';
-import { GroupTab, VaultViewerModal } from './GroupTab';
-import { RouteTab } from './RouteTab';
+import { VaultViewerModal } from './VaultViewerModal';
+
+const RouteTab = lazy(() =>
+  import('./RouteTab').then((m) => ({ default: m.RouteTab })),
+);
+const ExpensesTab = lazy(() =>
+  import('./ExpensesTab').then((m) => ({ default: m.ExpensesTab })),
+);
+const BalancesTab = lazy(() =>
+  import('./BalancesTab').then((m) => ({ default: m.BalancesTab })),
+);
+const GroupTab = lazy(() =>
+  import('./GroupTab').then((m) => ({ default: m.GroupTab })),
+);
 
 type TripTabId = 'route' | 'expenses' | 'balances' | 'group';
 
@@ -272,6 +282,12 @@ export function TripShell({
 
   return (
     <div className="min-h-screen w-full pb-24 lg:pb-10">
+      <a
+        href="#trip-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-xl focus:bg-teal-700 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Skip to trip workspace
+      </a>
       {/* Top App Bar */}
       <header className="no-print sticky top-0 z-30 border-b border-slate-200/80 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex w-full max-w-[1680px] items-center justify-between gap-2 px-3 py-2.5 sm:px-6 lg:px-8">
@@ -452,7 +468,7 @@ export function TripShell({
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 space-y-4">
+        <main id="trip-main" className="min-w-0 flex-1 space-y-4">
           {user.mode === 'sandbox' && (
             <div className="no-print flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
               <span className="flex items-center gap-1.5">
@@ -539,45 +555,47 @@ export function TripShell({
             </div>
           )}
 
-          {activeTab === 'route' && (
-            <RouteTab
-              user={user}
-              bundle={bundle}
-              onRefresh={refresh}
-              onOpenAttachment={(att) => setViewerAttachment(att)}
-              onOpenVaultForTarget={(target) => {
-                setVaultPrefillTarget(target);
-                setGroupInitialSubTab('vault');
-                setActiveTab('group');
-              }}
-            />
-          )}
+          <Suspense fallback={<LoadingState message="Loading section…" />}>
+            {activeTab === 'route' && (
+              <RouteTab
+                user={user}
+                bundle={bundle}
+                onRefresh={refresh}
+                onOpenAttachment={(att) => setViewerAttachment(att)}
+                onOpenVaultForTarget={(target) => {
+                  setVaultPrefillTarget(target);
+                  setGroupInitialSubTab('vault');
+                  setActiveTab('group');
+                }}
+              />
+            )}
 
-          {activeTab === 'expenses' && (
-            <ExpensesTab
-              user={user}
-              bundle={bundle}
-              offlineQueue={offlineQueue}
-              onRefresh={refresh}
-              onQueueChanged={reloadQueue}
-            />
-          )}
+            {activeTab === 'expenses' && (
+              <ExpensesTab
+                user={user}
+                bundle={bundle}
+                offlineQueue={offlineQueue}
+                onRefresh={refresh}
+                onQueueChanged={reloadQueue}
+              />
+            )}
 
-          {activeTab === 'balances' && (
-            <BalancesTab user={user} bundle={bundle} onRefresh={refresh} />
-          )}
+            {activeTab === 'balances' && (
+              <BalancesTab user={user} bundle={bundle} onRefresh={refresh} />
+            )}
 
-          {activeTab === 'group' && (
-            <GroupTab
-              user={user}
-              bundle={bundle}
-              initialSubTab={groupInitialSubTab}
-              vaultPrefillTarget={vaultPrefillTarget}
-              onClearVaultPrefill={() => setVaultPrefillTarget(null)}
-              onOpenAttachment={(att) => setViewerAttachment(att)}
-              onRefresh={refresh}
-            />
-          )}
+            {activeTab === 'group' && (
+              <GroupTab
+                user={user}
+                bundle={bundle}
+                initialSubTab={groupInitialSubTab}
+                vaultPrefillTarget={vaultPrefillTarget}
+                onClearVaultPrefill={() => setVaultPrefillTarget(null)}
+                onOpenAttachment={(att) => setViewerAttachment(att)}
+                onRefresh={refresh}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
