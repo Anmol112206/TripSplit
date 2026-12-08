@@ -1,17 +1,24 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BedDouble,
   Camera,
+  Car,
   CheckCircle2,
   Clock,
+  Download,
   Edit3,
   Flag,
   MessageSquare,
   Plus,
   RotateCcw,
   ShieldAlert,
+  ShoppingBag,
+  Tag,
+  Ticket,
   Trash2,
   UserPlus,
+  Utensils,
   WifiOff,
 } from 'lucide-react';
 import {
@@ -38,13 +45,18 @@ import {
 import { enqueueOfflineExpense, type QueuedExpense } from '../../lib/offlineQueue';
 import type { Expense, ExpenseCategory, SplitType } from '../../types/domain';
 
-const CATEGORIES: Array<{ id: ExpenseCategory; label: string }> = [
-  { id: 'food', label: 'Food' },
-  { id: 'stay', label: 'Stay' },
-  { id: 'transport', label: 'Transport' },
-  { id: 'activities', label: 'Activities' },
-  { id: 'shopping', label: 'Shopping' },
-  { id: 'other', label: 'Other' },
+const CATEGORIES: Array<{
+  id: ExpenseCategory;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  pillCls: string;
+}> = [
+  { id: 'food', label: 'Food', icon: Utensils, pillCls: 'bg-orange-50 text-orange-800 border-orange-200' },
+  { id: 'stay', label: 'Stay', icon: BedDouble, pillCls: 'bg-sky-50 text-sky-800 border-sky-200' },
+  { id: 'transport', label: 'Transport', icon: Car, pillCls: 'bg-teal-50 text-teal-800 border-teal-200' },
+  { id: 'activities', label: 'Activities', icon: Ticket, pillCls: 'bg-purple-50 text-purple-800 border-purple-200' },
+  { id: 'shopping', label: 'Shopping', icon: ShoppingBag, pillCls: 'bg-pink-50 text-pink-800 border-pink-200' },
+  { id: 'other', label: 'Other', icon: Tag, pillCls: 'bg-slate-100 text-slate-700 border-slate-200' },
 ];
 
 function localDateTimeNow(): string {
@@ -102,6 +114,7 @@ export function ExpensesTab({
   const [notes, setNotes] = useState('');
   const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [overrideMemberIds, setOverrideMemberIds] = useState<string[]>([]);
+  const [hasCustomSplitSelection, setHasCustomSplitSelection] = useState(false);
   const [exactInputs, setExactInputs] = useState<Record<string, string>>({});
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [changeReason, setChangeReason] = useState('');
@@ -112,10 +125,16 @@ export function ExpensesTab({
   const [commentBody, setCommentBody] = useState('');
   const [flagQuestion, setFlagQuestion] = useState(false);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [receiptDownloadUrl, setReceiptDownloadUrl] = useState<string | null>(null);
 
   // Admin Include modal
   const [includeExpense, setIncludeExpense] = useState<Expense | null>(null);
   const [includeMemberIds, setIncludeMemberIds] = useState<string[]>([]);
+
+  // Delete / Void confirmation modal
+  const [deleteTarget, setDeleteTarget] = useState<Expense | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   function openQuickAdd() {
     const nowLocal = localDateTimeNow();
@@ -136,6 +155,7 @@ export function ExpensesTab({
     setNotes('');
     setSelectedMemberIds(eligibleIds);
     setOverrideMemberIds([]);
+    setHasCustomSplitSelection(false);
     setExactInputs({});
     setReceiptFile(null);
     setChangeReason('');
@@ -162,6 +182,7 @@ export function ExpensesTab({
     setOverrideMemberIds(
       exp.shares.filter((s) => s.adminOverride).map((s) => s.memberId),
     );
+    setHasCustomSplitSelection(true);
     const exactMap: Record<string, string> = {};
     for (const s of exp.shares) {
       exactMap[s.memberId] = minorToDecimalString(s.amountMinor, trip.currency);
@@ -183,24 +204,33 @@ export function ExpensesTab({
     [amountStr, trip.currency],
   );
 
-  // Sync eligible selection when date changes on new expense
+  // Sync eligible selection when date changes on new expense without re-adding manually unchecked members
   function handleDateChange(val: string) {
     const nextLocal = defaultDateTimeForDateChange(val, occurredAtLocal.slice(0, 10));
     setOccurredAtLocal(nextLocal);
     if (!editingExpense) {
       const iso = new Date(nextLocal).toISOString();
-      const eligibleIds = members
-        .filter((m) => checkMemberEligibility(m, iso).eligible)
-        .map((m) => m.id);
-      setSelectedMemberIds((prev) => {
-        const keptOverrides = prev.filter((id) => overrideMemberIds.includes(id));
-        return Array.from(new Set([...eligibleIds, ...keptOverrides]));
-      });
+      const eligibleSet = new Set(
+        members
+          .filter((m) => checkMemberEligibility(m, iso).eligible)
+          .map((m) => m.id),
+      );
+      if (!hasCustomSplitSelection) {
+        setSelectedMemberIds((prev) => {
+          const keptOverrides = prev.filter((id) => overrideMemberIds.includes(id));
+          return Array.from(new Set([...eligibleSet, ...keptOverrides]));
+        });
+      } else {
+        setSelectedMemberIds((prev) =>
+          prev.filter((id) => eligibleSet.has(id) || overrideMemberIds.includes(id)),
+        );
+      }
     }
   }
 
   function toggleSplitMember(memberId: string, eligible: boolean) {
     if (!eligible && !isAdmin) return;
+    setHasCustomSplitSelection(true);
     setSelectedMemberIds((prev) => {
       const exists = prev.includes(memberId);
       if (exists) {
@@ -229,11 +259,13 @@ export function ExpensesTab({
         adminOverride: overrideMemberIds.includes(s.memberId),
       }));
     }
-    return selectedMemberIds.map((id) => ({
-      memberId: id,
-      amountMinor: parseMoneyInputToMinor(exactInputs[id] || '0', trip.currency) ?? 0,
-      adminOverride: overrideMemberIds.includes(id),
-    }));
+    return selectedMemberIds
+      .map((id) => ({
+        memberId: id,
+        amountMinor: parseMoneyInputToMinor(exactInputs[id] || '0', trip.currency) ?? 0,
+        adminOverride: overrideMemberIds.includes(id),
+      }))
+      .filter((s) => s.amountMinor > 0);
   }, [
     parsedAmountMinor,
     selectedMemberIds,
@@ -410,14 +442,16 @@ export function ExpensesTab({
     }
   }
 
-  async function handleVoidOrRestore(exp: Expense) {
+  async function submitVoidOrRestore(exp: Expense, reason?: string) {
     setError(null);
+    setActionNotice(null);
+    setBusy(true);
     const reqType = exp.status === 'active' ? 'void' : 'restore';
     try {
-      await dataService.requestExpenseChange(user, trip.id, {
+      const res = await dataService.requestExpenseChange(user, trip.id, {
         expenseId: exp.id,
         requestType: reqType,
-        reason: reqType === 'void' ? 'Requested removal' : 'Requested restore',
+        reason: reason?.trim() || (reqType === 'void' ? 'Requested removal' : 'Requested restore'),
         proposedPayload: {
           amountMinor: exp.amountMinor,
           occurredAt: exp.occurredAt,
@@ -431,9 +465,20 @@ export function ExpensesTab({
         },
         expectedVersion: exp.version,
       });
+      setDeleteTarget(null);
+      setDeleteReason('');
+      if (reqType === 'void') {
+        setActionNotice(
+          res.appliedImmediately
+            ? `Removed your solo expense "${exp.title}".`
+            : `Delete request sent for "${exp.title}". It stays active until ALL members on this expense accept under Trust & Group -> Approvals.`,
+        );
+      }
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not submit request.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -486,10 +531,16 @@ export function ExpensesTab({
     setCommentBody('');
     setFlagQuestion(false);
     setReceiptPreviewUrl(null);
+    setReceiptDownloadUrl(null);
     if (exp.receiptPath) {
       try {
-        const url = await dataService.getVaultFileUrl(user, trip.id, exp.receiptPath);
+        const dlName = exp.receiptPath.split('/').pop() || `${exp.title}-receipt`;
+        const [url, dlUrl] = await Promise.all([
+          dataService.getVaultFileUrl(user, trip.id, exp.receiptPath),
+          dataService.getVaultFileUrl(user, trip.id, exp.receiptPath, dlName),
+        ]);
         setReceiptPreviewUrl(url);
+        setReceiptDownloadUrl(dlUrl);
       } catch {
         // ignore preview failure
       }
@@ -529,9 +580,17 @@ export function ExpensesTab({
     });
   }, [expenses, categoryFilter, statusFilter]);
 
-  const activeTotalMinor = expenses
-    .filter((e) => e.status === 'active')
+  const activeExpenses = expenses.filter((e) => e.status === 'active');
+  const activeTotalMinor = activeExpenses.reduce((acc, e) => acc + e.amountMinor, 0);
+  const myPaidMinor = activeExpenses
+    .filter((e) => e.payerId === myMemberId)
     .reduce((acc, e) => acc + e.amountMinor, 0);
+  const myConsumedMinor = activeExpenses.reduce(
+    (acc, e) =>
+      acc +
+      (e.shares.find((s) => s.memberId === myMemberId)?.amountMinor ?? 0),
+    0,
+  );
 
   const threadExpense = expenses.find((e) => e.id === threadExpenseId) ?? null;
   const threadComments = comments.filter((c) => c.expenseId === threadExpenseId);
@@ -540,10 +599,10 @@ export function ExpensesTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Expenses</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">Expenses</h2>
           <p className="text-xs text-slate-500">
             Total active spend:{' '}
-            <span className="font-semibold text-slate-900">
+            <span className="font-semibold text-teal-700">
               {formatMinor(activeTotalMinor, trip.currency, { compactWhole: true })}
             </span>
           </p>
@@ -558,9 +617,52 @@ export function ExpensesTab({
 
       {error && <ErrorState message={error} />}
 
+      {actionNotice && (
+        <div className="flex items-center gap-2 rounded-2xl border border-teal-200 bg-teal-50 p-3 text-xs font-medium text-teal-950">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-teal-700" />
+          <span>{actionNotice}</span>
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2.5 text-xs text-slate-600 shadow-xs backdrop-blur-md">
+        <ShieldAlert className="h-4 w-4 shrink-0 text-teal-600" />
+        <span>
+          <strong className="text-slate-900">Deletion Protection:</strong> No member can delete someone else&apos;s or a shared expense alone. Deletion requires acceptance from every member involved.
+        </span>
+      </div>
+
+      {activeExpenses.length > 0 && (
+        <div className="grid grid-cols-3 gap-2.5">
+          <Card className="p-3 sm:p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Trip Spend
+            </div>
+            <div className="mt-0.5 text-base font-extrabold text-slate-900 tabular-nums sm:text-xl">
+              {formatMinor(activeTotalMinor, trip.currency, { compactWhole: true })}
+            </div>
+          </Card>
+          <Card className="p-3 sm:p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              You Paid
+            </div>
+            <div className="mt-0.5 text-base font-extrabold text-teal-700 tabular-nums sm:text-xl">
+              {formatMinor(myPaidMinor, trip.currency, { compactWhole: true })}
+            </div>
+          </Card>
+          <Card className="p-3 sm:p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Your Share
+            </div>
+            <div className="mt-0.5 text-base font-extrabold text-slate-900 tabular-nums sm:text-xl">
+              {formatMinor(myConsumedMinor, trip.currency, { compactWhole: true })}
+            </div>
+          </Card>
+        </div>
+      )}
+
       {offlineQueue.length > 0 && (
         <Card className="border-amber-200 bg-amber-50">
-          <div className="flex items-center gap-2 text-sm font-semibold text-amber-900">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-950">
             <WifiOff className="h-4 w-4" />
             {offlineQueue.length} offline expense(s) waiting to sync
           </div>
@@ -568,7 +670,7 @@ export function ExpensesTab({
             {offlineQueue.map((q) => (
               <div
                 key={q.clientId}
-                className="flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1.5 text-xs text-slate-800 border border-amber-100"
               >
                 <span>
                   {q.title} · {formatMinor(q.amountMinor, trip.currency)}
@@ -588,7 +690,7 @@ export function ExpensesTab({
           aria-label="Filter by category"
           value={categoryFilter}
           onChange={(e) => setCategoryFilter(e.target.value)}
-          className="min-h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700"
+          className="min-h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700"
         >
           <option value="all">All categories</option>
           {CATEGORIES.map((c) => (
@@ -603,9 +705,9 @@ export function ExpensesTab({
             key={st}
             type="button"
             onClick={() => setStatusFilter(st)}
-            className={`min-h-10 rounded-xl px-3 text-xs font-medium transition ${
+            className={`min-h-10 rounded-xl px-3 text-xs font-semibold transition cursor-pointer ${
               statusFilter === st
-                ? 'bg-teal-700 text-white'
+                ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold shadow-xs'
                 : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
             }`}
           >
@@ -634,7 +736,7 @@ export function ExpensesTab({
           }
         />
       ) : (
-        <div className="space-y-2.5">
+        <div className="grid grid-cols-1 gap-3 2xl:grid-cols-2">
           {filteredExpenses.map((exp) => {
             const payer = memberById.get(exp.payerId);
             const pendingReq = changeRequests.find(
@@ -646,19 +748,36 @@ export function ExpensesTab({
             return (
               <Card
                 key={exp.id}
-                className={exp.status === 'void' ? 'bg-slate-50 opacity-75' : ''}
+                className={
+                  exp.status === 'void'
+                    ? 'opacity-65'
+                    : 'hover:border-teal-400/40'
+                }
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const catMeta = CATEGORIES.find((c) => c.id === exp.category);
+                        const CatIcon = catMeta?.icon ?? Tag;
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                              catMeta?.pillCls ?? 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            <CatIcon className="h-3 w-3" />
+                            {catMeta?.label ?? exp.category}
+                          </span>
+                        );
+                      })()}
                       <h3
-                        className={`text-base font-semibold text-slate-900 ${
-                          exp.status === 'void' ? 'line-through text-slate-500' : ''
+                        className={`text-base font-bold text-slate-900 ${
+                          exp.status === 'void' ? 'line-through text-slate-400' : ''
                         }`}
                       >
                         {exp.title}
                       </h3>
-                      <Badge tone="slate">{exp.category}</Badge>
                       {exp.isFixedCost && <Badge tone="teal">Fixed cost</Badge>}
                       {exp.status === 'void' && <Badge tone="red">Removed</Badge>}
                       {exp.needsReview && (
@@ -680,15 +799,15 @@ export function ExpensesTab({
                         </Badge>
                       )}
                     </div>
-                    <p className="text-xs text-slate-600">
-                      Paid by <span className="font-semibold">{payer?.displayName ?? 'Unknown'}</span>{' '}
+                    <p className="text-xs text-slate-500">
+                      Paid by <span className="font-semibold text-slate-800">{payer?.displayName ?? 'Unknown'}</span>{' '}
                       · {new Date(exp.occurredAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
                     </p>
                     <div className="flex flex-wrap gap-1 pt-0.5 text-[11px] text-slate-600">
                       {exp.shares.map((s) => (
                         <span
                           key={s.id}
-                          className="rounded-md bg-slate-100 px-2 py-0.5"
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5"
                         >
                           {memberById.get(s.memberId)?.displayName ?? '?'}:{' '}
                           {formatMinor(s.amountMinor, trip.currency, { compactWhole: true })}
@@ -696,13 +815,13 @@ export function ExpensesTab({
                         </span>
                       ))}
                     </div>
-                    {exp.notes && <p className="text-xs text-slate-500">{exp.notes}</p>}
+                    {exp.notes && <p className="text-xs text-slate-600">{exp.notes}</p>}
                   </div>
 
                   <div className="text-right">
                     <div
-                      className={`text-lg font-bold ${
-                        exp.status === 'void' ? 'line-through text-slate-400' : 'text-slate-900'
+                      className={`text-lg font-extrabold tabular-nums ${
+                        exp.status === 'void' ? 'line-through text-slate-400' : 'text-teal-700'
                       }`}
                     >
                       {formatMinor(exp.amountMinor, trip.currency, { compactWhole: true })}
@@ -714,7 +833,7 @@ export function ExpensesTab({
                   <button
                     type="button"
                     onClick={() => openThread(exp)}
-                    className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
                     Question / Receipt ({expComments.length})
@@ -725,7 +844,7 @@ export function ExpensesTab({
                       <button
                         type="button"
                         onClick={() => openEditExpense(exp)}
-                        className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                         Edit
@@ -744,11 +863,18 @@ export function ExpensesTab({
 
                       <button
                         type="button"
-                        onClick={() => handleVoidOrRestore(exp)}
+                        onClick={() => {
+                          if (exp.status === 'active') {
+                            setDeleteReason('');
+                            setDeleteTarget(exp);
+                          } else {
+                            submitVoidOrRestore(exp);
+                          }
+                        }}
                         className={`inline-flex min-h-9 items-center gap-1 rounded-xl border px-2.5 text-xs font-medium ${
                           exp.status === 'active'
-                            ? 'border-red-200 text-red-700 hover:bg-red-50'
-                            : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                         }`}
                       >
                         {exp.status === 'active' ? (
@@ -797,13 +923,12 @@ export function ExpensesTab({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <InputLabel htmlFor="exp-title">What was it for?</InputLabel>
+              <InputLabel htmlFor="exp-title">What was it for? (optional)</InputLabel>
               <input
                 id="exp-title"
-                required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Dinner, hotel, cab…"
+                placeholder="Dinner, hotel, cab… (defaults to category)"
                 className={inputCls}
               />
             </div>
@@ -827,20 +952,24 @@ export function ExpensesTab({
           <div>
             <InputLabel>Category</InputLabel>
             <div className="flex flex-wrap gap-1.5">
-              {CATEGORIES.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setCategory(c.id)}
-                  className={`min-h-10 rounded-xl px-3 text-xs font-medium ${
-                    category === c.id
-                      ? 'bg-teal-700 text-white'
-                      : 'border border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
+              {CATEGORIES.map((c) => {
+                const CatIcon = c.icon;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setCategory(c.id)}
+                    className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-medium cursor-pointer ${
+                      category === c.id
+                        ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold shadow-xs'
+                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <CatIcon className="h-3.5 w-3.5" />
+                    {c.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -857,12 +986,12 @@ export function ExpensesTab({
               />
             </div>
             <div className="flex items-end">
-              <label className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-medium text-slate-700">
+              <label className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700">
                 <input
                   type="checkbox"
                   checked={isFixedCost}
                   onChange={(e) => setIsFixedCost(e.target.checked)}
-                  className="h-4 w-4 accent-teal-700"
+                  className="h-4 w-4 accent-teal-600"
                 />
                 Upfront fixed cost (hotel / tickets)
               </label>
@@ -870,17 +999,44 @@ export function ExpensesTab({
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <InputLabel>Split among</InputLabel>
-              <div className="flex gap-1">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <InputLabel>
+                Split among ({computedShares.length} of {members.length} members charged)
+              </InputLabel>
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const eligibleIds = members
+                      .filter((m) => checkMemberEligibility(m, occurredIso).eligible)
+                      .map((m) => m.id);
+                    setSelectedMemberIds(eligibleIds);
+                    setOverrideMemberIds([]);
+                    setHasCustomSplitSelection(false);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  All eligible
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedMemberIds([payerId]);
+                    setOverrideMemberIds([]);
+                    setHasCustomSplitSelection(true);
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Only payer
+                </button>
                 {(['equal', 'exact'] as const).map((st) => (
                   <button
                     key={st}
                     type="button"
                     onClick={() => setSplitType(st)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium ${
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${
                       splitType === st
-                        ? 'bg-slate-900 text-white'
+                        ? 'bg-teal-600 text-white'
                         : 'bg-slate-100 text-slate-700'
                     }`}
                   >
@@ -890,7 +1046,7 @@ export function ExpensesTab({
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-slate-200 p-2.5">
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
               {members.map((m) => {
                 const elig = checkMemberEligibility(m, occurredIso);
                 const checked = selectedMemberIds.includes(m.id);
@@ -901,7 +1057,7 @@ export function ExpensesTab({
                   <div
                     key={m.id}
                     className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 ${
-                      disabled ? 'opacity-50' : 'hover:bg-slate-50'
+                      disabled ? 'opacity-50' : 'hover:bg-white'
                     }`}
                   >
                     <label className="flex cursor-pointer items-center gap-2 text-sm">
@@ -910,7 +1066,7 @@ export function ExpensesTab({
                         checked={checked}
                         disabled={disabled}
                         onChange={() => toggleSplitMember(m.id, elig.eligible)}
-                        className="h-4 w-4 accent-teal-700"
+                        className="h-4 w-4 accent-teal-600"
                       />
                       <span className="font-medium text-slate-800">{m.displayName}</span>
                       {!elig.eligible && (
@@ -922,7 +1078,7 @@ export function ExpensesTab({
                     </label>
 
                     {checked && splitType === 'equal' && share && (
-                      <span className="text-xs font-semibold text-slate-700">
+                      <span className="text-xs font-semibold text-teal-700 tabular-nums">
                         {formatMinor(share.amountMinor, trip.currency)}
                       </span>
                     )}
@@ -936,7 +1092,7 @@ export function ExpensesTab({
                           setExactInputs((prev) => ({ ...prev, [m.id]: e.target.value }))
                         }
                         placeholder="0.00"
-                        className="w-24 rounded-lg border border-slate-300 px-2 py-1 text-right text-sm"
+                        className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1 text-right text-sm text-slate-900"
                       />
                     )}
                   </div>
@@ -944,7 +1100,7 @@ export function ExpensesTab({
               })}
 
               {splitType === 'exact' && exactValidation && !exactValidation.valid && (
-                <p className="pt-1 text-xs font-medium text-red-600">
+                <p className="pt-1 text-xs font-medium text-rose-600">
                   Remaining to allocate:{' '}
                   {formatMinor(exactValidation.diffMinor, trip.currency)}
                 </p>
@@ -966,8 +1122,8 @@ export function ExpensesTab({
               </div>
               <div>
                 <InputLabel htmlFor="exp-receipt">Receipt photo (optional)</InputLabel>
-                <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-slate-300 px-3 text-xs text-slate-600 hover:bg-slate-50">
-                  <Camera className="h-4 w-4 text-teal-700" />
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3 text-xs text-slate-600 transition hover:border-teal-400 hover:bg-slate-50">
+                  <Camera className="h-4 w-4 text-teal-600" />
                   <span className="truncate">
                     {receiptFile ? receiptFile.name : 'Attach photo (<= 5 MB)'}
                   </span>
@@ -985,7 +1141,7 @@ export function ExpensesTab({
 
           {editingExpense && editMoneyChanged && editImpactPreview && (
             <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-              <div className="flex items-center gap-1.5 font-semibold">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-900">
                 <ShieldAlert className="h-4 w-4 text-amber-700" />
                 {editImpactPreview.requiresApproval
                   ? 'Expense Protection: Approval Request Required'
@@ -1016,7 +1172,7 @@ export function ExpensesTab({
           )}
 
           {parsedAmountMinor && computedShares.length > 0 && (
-            <div className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
+            <div className="flex items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs text-teal-950">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-teal-700" />
               <span>
                 Confirm: {formatMinor(parsedAmountMinor, trip.currency, { compactWhole: true })} paid by{' '}
@@ -1047,10 +1203,10 @@ export function ExpensesTab({
           <div className="space-y-3">
             <p className="text-xs text-slate-600">
               Select everyone who should share{' '}
-              <strong>{includeExpense.title}</strong> (
+              <strong className="text-slate-900">{includeExpense.title}</strong> (
               {formatMinor(includeExpense.amountMinor, trip.currency)}). Before &amp; after shares are previewed below and logged.
             </p>
-            <div className="space-y-1.5 rounded-xl border border-slate-200 p-2.5">
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
               {members.map((m) => {
                 const checked = includeMemberIds.includes(m.id);
                 const oldShare = includeExpense.shares.find((s) => s.memberId === m.id);
@@ -1058,7 +1214,7 @@ export function ExpensesTab({
                 return (
                   <label
                     key={m.id}
-                    className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50"
+                    className="flex cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-sm text-slate-800 hover:bg-white"
                   >
                     <span className="flex items-center gap-2">
                       <input
@@ -1071,13 +1227,13 @@ export function ExpensesTab({
                               : [...prev, m.id],
                           )
                         }
-                        className="h-4 w-4 accent-teal-700"
+                        className="h-4 w-4 accent-teal-600"
                       />
                       {m.displayName}
                     </span>
-                    <span className="text-xs text-slate-600">
+                    <span className="text-xs text-slate-500">
                       {oldShare ? formatMinor(oldShare.amountMinor, trip.currency) : '₹0'} →{' '}
-                      <strong>
+                      <strong className="text-teal-700">
                         {newShare ? formatMinor(newShare.amountMinor, trip.currency) : '₹0'}
                       </strong>
                     </span>
@@ -1106,12 +1262,22 @@ export function ExpensesTab({
         {threadExpense && (
           <div className="space-y-4">
             {receiptPreviewUrl && (
-              <div className="space-y-1">
-                <div className="text-xs font-semibold text-slate-700">Attached Receipt</div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">Attached Receipt</span>
+                  <a
+                    href={receiptDownloadUrl ?? receiptPreviewUrl}
+                    download={`${threadExpense.title}-receipt`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-100"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download
+                  </a>
+                </div>
                 <img
                   src={receiptPreviewUrl}
                   alt="Expense receipt"
-                  className="max-h-56 w-full rounded-xl border border-slate-200 object-contain bg-slate-50"
+                  className="max-h-56 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain"
                 />
               </div>
             )}
@@ -1127,12 +1293,12 @@ export function ExpensesTab({
                     key={c.id}
                     className={`rounded-xl border p-2.5 text-sm ${
                       c.isFlagged
-                        ? 'border-red-200 bg-red-50 text-red-950'
-                        : 'border-slate-200 bg-slate-50'
+                        ? 'border-rose-200 bg-rose-50 text-rose-950'
+                        : 'border-slate-200 bg-slate-50 text-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span className="font-semibold text-slate-800">
+                      <span className="font-semibold text-slate-900">
                         {memberById.get(c.memberId)?.displayName ?? 'Member'}
                       </span>
                       <span>
@@ -1157,12 +1323,12 @@ export function ExpensesTab({
                   className={inputCls}
                 />
                 <div className="flex items-center justify-between gap-2">
-                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-red-700">
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-rose-700">
                     <input
                       type="checkbox"
                       checked={flagQuestion}
                       onChange={(e) => setFlagQuestion(e.target.checked)}
-                      className="h-4 w-4 accent-red-600"
+                      className="h-4 w-4 accent-rose-600"
                     />
                     Flag as &quot;Question this&quot;
                   </label>
@@ -1174,6 +1340,76 @@ export function ExpensesTab({
             )}
           </div>
         )}
+      </Modal>
+
+      {/* Protected Delete Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete Expense Protection"
+      >
+        {deleteTarget && (() => {
+          const involvedIds = Array.from(
+            new Set([deleteTarget.payerId, ...deleteTarget.shares.map((s) => s.memberId)]),
+          );
+          const isSoloMine = involvedIds.length === 1 && involvedIds[0] === myMemberId;
+          const involvedNames = involvedIds
+            .map((id) => memberById.get(id)?.displayName ?? 'Member')
+            .join(', ');
+
+          return (
+            <div className="space-y-3 text-sm text-slate-700">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <div className="font-semibold text-slate-900">{deleteTarget.title}</div>
+                <div className="text-xs text-slate-600">
+                  {formatMinor(deleteTarget.amountMinor, trip.currency)} · Paid by{' '}
+                  {memberById.get(deleteTarget.payerId)?.displayName ?? 'Member'}
+                </div>
+              </div>
+
+              {isSoloMine ? (
+                <p className="text-xs text-slate-600">
+                  This expense only affects you, so it will be marked as removed immediately (and kept struck through in the log).
+                </p>
+              ) : (
+                <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                    <ShieldAlert className="h-4 w-4 text-amber-700" />
+                    Unanimous Member Acceptance Required
+                  </div>
+                  <p>
+                    You cannot delete another member&apos;s or a shared expense alone. This opens a Delete Request that requires approval from <strong>all {involvedIds.length} involved members</strong> ({involvedNames}). Any rejection blocks deletion.
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <InputLabel htmlFor="del-reason">Reason for deleting (optional)</InputLabel>
+                <input
+                  id="del-reason"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="e.g., Duplicate entry or wrong trip"
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setDeleteTarget(null)} className="flex-1">
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  loading={busy}
+                  onClick={() => submitVoidOrRestore(deleteTarget, deleteReason)}
+                  className="flex-1"
+                >
+                  {isSoloMine ? 'Remove Expense' : 'Send Delete Request'}
+                </Button>
+              </div>
+            </div>
+          );
+        })()}
       </Modal>
     </div>
   );

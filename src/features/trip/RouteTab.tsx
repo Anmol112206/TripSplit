@@ -59,25 +59,45 @@ async function geocodePlaceOnce(place: string): Promise<{ lat: number; lng: numb
   }
 }
 
-function RouteLeafletMap({ stops }: { stops: Stop[] }) {
+function RouteLeafletMap({
+  stops,
+  canEdit,
+  onLocateMissing,
+  locating,
+}: {
+  stops: Stop[];
+  canEdit: boolean;
+  onLocateMissing: () => void;
+  locating: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const [mapError, setMapError] = useState(false);
 
   const coordsStops = stops.filter(
     (s): s is Stop & { lat: number; lng: number } =>
-      s.lat !== null && s.lng !== null,
+      typeof s.lat === 'number' &&
+      Number.isFinite(s.lat) &&
+      typeof s.lng === 'number' &&
+      Number.isFinite(s.lng),
   );
+  const missingCoordsCount = stops.length - coordsStops.length;
 
   useEffect(() => {
-    if (!containerRef.current || coordsStops.length === 0) return;
+    const el = containerRef.current;
+    if (!el) return;
+    let observer: ResizeObserver | null = null;
+    let timer: number | null = null;
+
     try {
+      setMapError(false);
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
       }
-      const map = L.map(containerRef.current, { scrollWheelZoom: false });
+      const map = L.map(el, { scrollWheelZoom: false });
       mapRef.current = map;
+
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
       }).addTo(map);
@@ -85,23 +105,43 @@ function RouteLeafletMap({ stops }: { stops: Stop[] }) {
       const latLngs: L.LatLngTuple[] = coordsStops.map((s) => [s.lat, s.lng]);
       coordsStops.forEach((s, idx) => {
         L.circleMarker([s.lat, s.lng], {
-          radius: 7,
+          radius: 8,
           color: '#0f766e',
+          weight: 2,
           fillColor: '#14b8a6',
-          fillOpacity: 0.9,
+          fillOpacity: 0.95,
         })
-          .bindPopup(`${idx + 1}. ${s.place}`)
+          .bindTooltip(`${idx + 1}. ${s.place}`, { permanent: false, direction: 'top' })
+          .bindPopup(`<strong>${idx + 1}. ${s.place}</strong>`)
           .addTo(map);
       });
+
       if (latLngs.length >= 2) {
         L.polyline(latLngs, { color: '#0f766e', weight: 3, dashArray: '6 4' }).addTo(map);
+        map.fitBounds(L.latLngBounds(latLngs), { padding: [32, 32], maxZoom: 11 });
+      } else if (latLngs.length === 1) {
+        map.setView(latLngs[0], 10);
+      } else {
+        map.setView([23.0, 79.0], 4);
       }
-      map.fitBounds(L.latLngBounds(latLngs), { padding: [24, 24], maxZoom: 11 });
+
+      timer = window.setTimeout(() => {
+        map.invalidateSize();
+      }, 150);
+
+      if (typeof ResizeObserver !== 'undefined') {
+        observer = new ResizeObserver(() => {
+          map.invalidateSize();
+        });
+        observer.observe(el);
+      }
     } catch {
       setMapError(true);
     }
 
     return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      observer?.disconnect();
       mapRef.current?.remove();
       mapRef.current = null;
     };
@@ -109,19 +149,37 @@ function RouteLeafletMap({ stops }: { stops: Stop[] }) {
 
   if (mapError) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+      <div className="rounded-2xl border border-slate-200 bg-white/90 p-4 text-xs text-slate-600 backdrop-blur-md">
         Map unavailable right now — your route list below still works offline and online.
       </div>
     );
   }
-  if (coordsStops.length === 0) {
-    return (
-      <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
-        Save stops to look up coordinates and display the route map.
-      </div>
-    );
-  }
-  return <div ref={containerRef} className="h-56 w-full rounded-xl border border-slate-200 z-0" />;
+
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-900/5">
+      <div ref={containerRef} className="h-64 xl:h-[520px] w-full z-0" />
+      {missingCoordsCount > 0 && stops.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+          <span>
+            {coordsStops.length === 0
+              ? 'Stops have no saved coordinates yet.'
+              : `${missingCoordsCount} stop(s) missing map coordinates.`}
+          </span>
+          {canEdit && (
+            <Button
+              size="sm"
+              variant="outline"
+              loading={locating}
+              onClick={onLocateMissing}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Pin Stops on Map
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function RouteTab({
@@ -153,6 +211,26 @@ export function RouteTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [localLegOverrides, setLocalLegOverrides] = useState<
+    Record<string, { travelMode: TravelMode; version: number }>
+  >({});
+  const [pendingLegId, setPendingLegId] = useState<string | null>(null);
+  const [locatingStops, setLocatingStops] = useState(false);
+
+  useEffect(() => {
+    setLocalLegOverrides((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [legId, ov] of Object.entries(prev)) {
+        const liveLeg = legs.find((l) => l.id === legId);
+        if (!liveLeg || liveLeg.version >= ov.version) {
+          delete next[legId];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [legs]);
 
   function openAddModal(orderKey: number) {
     setEditingStop(null);
@@ -258,14 +336,67 @@ export function RouteTab({
     }
   }
 
-  async function handleModeChange(legId: string, mode: TravelMode, version: number) {
+  async function handleModeChange(legId: string, mode: TravelMode, currentVersion: number) {
+    if (pendingLegId === legId) return;
     setError(null);
+    setPendingLegId(legId);
+    setLocalLegOverrides((prev) => ({
+      ...prev,
+      [legId]: { travelMode: mode, version: currentVersion },
+    }));
     try {
-      await dataService.updateLegMode(user, trip.id, legId, mode, version);
+      const nextVer = await dataService.updateLegMode(
+        user,
+        trip.id,
+        legId,
+        mode,
+        currentVersion,
+      );
+      setLocalLegOverrides((prev) => ({
+        ...prev,
+        [legId]: { travelMode: mode, version: nextVer },
+      }));
       onRefresh();
     } catch (err) {
+      setLocalLegOverrides((prev) => {
+        const next = { ...prev };
+        delete next[legId];
+        return next;
+      });
       setError(err instanceof Error ? err.message : 'Failed to update travel mode.');
       onRefresh();
+    } finally {
+      setPendingLegId((cur) => (cur === legId ? null : cur));
+    }
+  }
+
+  async function handleLocateMissingStops() {
+    setError(null);
+    setLocatingStops(true);
+    try {
+      const missing = stops.filter((s) => s.lat === null || s.lng === null);
+      for (const s of missing) {
+        const geo = await geocodePlaceOnce(s.place);
+        if (geo) {
+          await dataService.saveStop(user, trip.id, {
+            stopId: s.id,
+            orderKey: s.orderKey,
+            place: s.place,
+            arrivalAt: s.arrivalAt,
+            departureAt: s.departureAt,
+            stayDuration: s.stayDuration,
+            notes: s.notes,
+            lat: geo.lat,
+            lng: geo.lng,
+            expectedVersion: s.version,
+          });
+        }
+      }
+      onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not locate stops on map.');
+    } finally {
+      setLocatingStops(false);
     }
   }
 
@@ -275,7 +406,7 @@ export function RouteTab({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Trip Route</h2>
+          <h2 className="text-lg font-extrabold text-slate-900">Trip Route</h2>
           <p className="text-xs text-slate-500">
             Insert stops anywhere, drag or tap arrows to reorder, and set travel modes per leg.
           </p>
@@ -296,9 +427,20 @@ export function RouteTab({
 
       {error && <ErrorState message={error} onRetry={onRefresh} />}
 
-      {showMap && <RouteLeafletMap stops={stops} />}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 xl:items-start">
+        {showMap && (
+          <div className="xl:order-2 xl:col-span-5 xl:sticky xl:top-20">
+            <RouteLeafletMap
+              stops={stops}
+              canEdit={canEdit}
+              onLocateMissing={handleLocateMissingStops}
+              locating={locatingStops}
+            />
+          </div>
+        )}
 
-      {stops.length === 0 ? (
+        <div className={showMap ? 'xl:order-1 xl:col-span-7' : 'xl:col-span-12'}>
+          {stops.length === 0 ? (
         <EmptyState
           icon={<MapPin className="h-9 w-9" />}
           title="No stops added"
@@ -333,21 +475,21 @@ export function RouteTab({
                   onDragStart={() => setDraggedId(stop.id)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => handleDropOnStop(stop.id)}
-                  className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs"
+                  className="rounded-2xl border border-slate-200/90 bg-white/90 p-4 shadow-md shadow-slate-900/[0.04] backdrop-blur-xl transition hover:border-teal-300"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5">
                       {canEdit && (
-                        <div className="mt-1 cursor-grab text-slate-400" title="Drag to reorder">
+                        <div className="mt-1 cursor-grab text-slate-400 hover:text-slate-700" title="Drag to reorder">
                           <GripVertical className="h-4 w-4" />
                         </div>
                       )}
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white">
+                          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-teal-500 to-emerald-500 text-xs font-extrabold text-white shadow-xs">
                             {idx + 1}
                           </span>
-                          <h3 className="text-base font-semibold text-slate-900">
+                          <h3 className="text-base font-bold text-slate-900">
                             {stop.place}
                           </h3>
                           {idx === 0 && <Badge tone="teal">Origin</Badge>}
@@ -404,7 +546,7 @@ export function RouteTab({
                           aria-label="Move stop up"
                           disabled={idx === 0}
                           onClick={() => moveStop(idx, -1)}
-                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
                         >
                           <ArrowUp className="h-4 w-4" />
                         </button>
@@ -413,7 +555,7 @@ export function RouteTab({
                           aria-label="Move stop down"
                           disabled={idx === stops.length - 1}
                           onClick={() => moveStop(idx, 1)}
-                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-30"
                         >
                           <ArrowDown className="h-4 w-4" />
                         </button>
@@ -421,7 +563,7 @@ export function RouteTab({
                           type="button"
                           aria-label="Edit stop"
                           onClick={() => openEditModal(stop)}
-                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100"
+                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                         >
                           <Edit2 className="h-4 w-4" />
                         </button>
@@ -429,7 +571,7 @@ export function RouteTab({
                           type="button"
                           aria-label="Delete stop"
                           onClick={() => handleDeleteStop(stop)}
-                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-red-600 hover:bg-red-50"
+                          className="flex min-h-10 min-w-10 items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -439,23 +581,28 @@ export function RouteTab({
                 </div>
 
                 {nextStop && (
-                  <div className="ml-4 flex flex-wrap items-center justify-between gap-2 border-l-2 border-teal-200 pl-4 py-1.5">
+                  <div className="ml-4 flex flex-wrap items-center justify-between gap-2 border-l-2 border-teal-300 pl-4 py-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {TRAVEL_MODES.map((m) => {
                         const Icon = m.icon;
-                        const active = (leg?.travelMode ?? 'car') === m.id;
+                        const override = leg ? localLegOverrides[leg.id] : undefined;
+                        const effectiveMode = override?.travelMode ?? leg?.travelMode ?? 'car';
+                        const effectiveVersion = override?.version ?? leg?.version ?? 1;
+                        const active = effectiveMode === m.id;
                         return (
                           <button
                             key={m.id}
                             type="button"
-                            disabled={!canEdit || !leg}
-                            onClick={() =>
-                              leg && handleModeChange(leg.id, m.id, leg.version)
-                            }
-                            className={`inline-flex min-h-9 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition ${
+                            disabled={!canEdit || !leg || pendingLegId === leg.id}
+                            onClick={() => {
+                              if (leg && effectiveMode !== m.id) {
+                                handleModeChange(leg.id, m.id, effectiveVersion);
+                              }
+                            }}
+                            className={`inline-flex min-h-9 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                               active
-                                ? 'bg-teal-700 text-white shadow-xs'
-                                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold shadow-sm shadow-teal-500/20'
+                                : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                             }`}
                           >
                             <Icon className="h-3.5 w-3.5" />
@@ -493,7 +640,7 @@ export function RouteTab({
                           onClick={() =>
                             openAddModal((stop.orderKey + nextStop.orderKey) / 2)
                           }
-                          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-teal-300 bg-white px-2.5 text-xs font-medium text-teal-800 hover:bg-teal-50"
+                          className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-teal-300 bg-teal-50/70 px-2.5 text-xs font-semibold text-teal-800 hover:bg-teal-100"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           Insert stop here
@@ -507,6 +654,8 @@ export function RouteTab({
           })}
         </div>
       )}
+        </div>
+      </div>
 
       <Modal
         open={modalOpen}

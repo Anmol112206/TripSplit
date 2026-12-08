@@ -12,7 +12,7 @@ TripSplit is a collaborative, mobile-first multi-stop trip planner and shared ex
 - **Live Balances, Close & Analysis**: Live net balances, admin trip close/reopen, Chart.js category breakdown, day-wise spending trend, paid-vs-consumed chart, and minimum-transfer settlement.
 
 ### P0 Trust & Payment Features
-- **Expense Protection**: Direct edits and hard deletes on money tables are blocked by Postgres RLS. Non-money edits (title, category, notes) apply immediately and log; edits to amount, payer, date, or split—or removing/restoring a shared expense—open a change request requiring approval from everyone worse off (plus one non-requester), with a 24-hour majority rule and an immutable append-only `audit_log`.
+- **Expense Protection & Unanimous Deletion Lock**: Direct edits and hard deletes on money tables are blocked by Postgres RLS. Non-money edits (title, category, notes) apply immediately and log; edits to amount, payer, date, or split open a change request requiring approval from everyone worse off (plus one non-requester, with a 24h majority rule). **Deleting (voiding) an expense involving others requires unanimous acceptance from ALL members on that expenditure**, and any single rejection blocks the deletion—tracked in an immutable append-only `audit_log`.
 - **Payment Hub & Incoming Tracker**: Reveal payee UPI ID only when opening the Pay screen (masked everywhere else), copy buttons for name/UPI ID/amount, browser-generated UPI QR code (`qrcode`), cash/bank transfer methods, idempotent `client_id` and duplicate reference checks, and payee-only confirmation before balances change. (No `upi://` intent buttons, per NPCI Sept 2026 clause 7.9.)
 
 ### P1 & P2 Extras

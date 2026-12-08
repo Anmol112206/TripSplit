@@ -55,6 +55,14 @@ export interface TripBundle {
   myMemberId: string;
 }
 
+export function toError(err: unknown): Error {
+  if (err instanceof Error) return err;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    return new Error(String((err as { message: unknown }).message));
+  }
+  return new Error(String(err));
+}
+
 const MODE_KEY = 'tripsplit-auth-mode';
 
 export function isSandboxActive(): boolean {
@@ -121,7 +129,7 @@ export async function signUpWithEmail(params: {
       emailRedirectTo: window.location.origin,
     },
   });
-  if (error) throw error;
+  if (error) throw toError(error);
   if (!data.user) throw new Error('Sign-up failed.');
 
   if (!data.session) {
@@ -161,7 +169,7 @@ export async function signInWithEmail(params: {
     email: cleanEmail,
     password: params.password,
   });
-  if (error || !data.user) throw error ?? new Error('Invalid email or password.');
+  if (error || !data.user) throw toError(error ?? new Error('Invalid email or password.'));
 
   const meta = data.user.user_metadata ?? {};
   const displayName =
@@ -200,7 +208,7 @@ export async function signInGuest(displayName: string): Promise<AppUser> {
   const { data, error } = await supabase.auth.signInAnonymously({
     options: { data: { display_name: clean } },
   });
-  if (error || !data.user) throw error ?? new Error('Anonymous sign-in failed.');
+  if (error || !data.user) throw toError(error ?? new Error('Anonymous sign-in failed.'));
   return {
     id: data.user.id,
     displayName: clean,
@@ -314,7 +322,7 @@ export const dataService = {
       .from('trips')
       .select('*')
       .order('created_at', { ascending: false });
-    if (error) throw error;
+    if (error) throw toError(error);
     return (data ?? []).map((r) => mapTrip(r as Record<string, unknown>));
   },
 
@@ -348,7 +356,7 @@ export const dataService = {
       p_upi_id: input.upiId || null,
       p_budget_minor: input.budgetMinor ?? null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return { tripId: String((data as Record<string, unknown>).trip_id) };
   },
 
@@ -366,7 +374,7 @@ export const dataService = {
       p_display_name: displayName,
       p_upi_id: upiId || null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return { tripId: String((data as Record<string, unknown>).trip_id) };
   },
 
@@ -387,7 +395,7 @@ export const dataService = {
       p_trip_id: tripId,
       p_email: email,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     const res = data as Record<string, unknown>;
     return {
       status: res.status as 'added' | 'invited',
@@ -405,7 +413,7 @@ export const dataService = {
     const { error } = await supabase.rpc('rpc_cancel_trip_invite', {
       p_invite_id: inviteId,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async seedDemoTrip(user: AppUser): Promise<{ tripId: string }> {
@@ -415,7 +423,7 @@ export const dataService = {
     const { data, error } = await supabase.rpc('rpc_seed_demo_trip', {
       p_display_name: user.displayName,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return { tripId: String((data as Record<string, unknown>).trip_id) };
   },
 
@@ -509,7 +517,7 @@ export const dataService = {
       pollsRes.error ||
       rallyRes.error ||
       locRes.error;
-    if (firstErr) throw firstErr;
+    if (firstErr) throw toError(firstErr);
 
     const members = (membersRes.data ?? []).map((r) =>
       mapMember(r as Record<string, unknown>),
@@ -829,7 +837,7 @@ export const dataService = {
       p_display_name: displayName,
       p_upi_id: upiId || null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async setMemberRole(user: AppUser, tripId: string, targetMemberId: string, role: MemberRole) {
@@ -842,7 +850,7 @@ export const dataService = {
       p_target_member_id: targetMemberId,
       p_role: role,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async markMemberLeft(
@@ -859,7 +867,7 @@ export const dataService = {
       p_target_member_id: targetMemberId,
       p_left_at: leftAtIso,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return { resplitCount: Number((data as Record<string, unknown>)?.resplit_count ?? 0) };
   },
 
@@ -884,7 +892,7 @@ export const dataService = {
       p_lng: input.lng ?? null,
       p_expected_version: input.expectedVersion ?? null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return String(data);
   },
 
@@ -894,7 +902,7 @@ export const dataService = {
       return;
     }
     const { error } = await supabase.rpc('rpc_delete_stop', { p_stop_id: stopId });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async reorderStops(user: AppUser, tripId: string, orderedStopIds: string[]) {
@@ -906,7 +914,7 @@ export const dataService = {
       p_trip_id: tripId,
       p_ordered_stop_ids: orderedStopIds,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async updateLegMode(
@@ -915,17 +923,17 @@ export const dataService = {
     legId: string,
     travelMode: TravelMode,
     expectedVersion?: number,
-  ) {
+  ): Promise<number> {
     if (user.mode === 'sandbox' || !supabase) {
-      sandboxApi.updateLegMode(tripId, user.id, legId, travelMode, expectedVersion);
-      return;
+      return sandboxApi.updateLegMode(tripId, user.id, legId, travelMode, expectedVersion);
     }
-    const { error } = await supabase.rpc('rpc_update_leg_mode', {
+    const { data, error } = await supabase.rpc('rpc_update_leg_mode', {
       p_leg_id: legId,
       p_travel_mode: travelMode,
       p_expected_version: expectedVersion ?? null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
+    return Number(data);
   },
 
   async addExpense(
@@ -954,7 +962,7 @@ export const dataService = {
         admin_override: s.adminOverride,
       })),
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return String(data);
   },
 
@@ -986,7 +994,7 @@ export const dataService = {
       p_notes: notes,
       p_expected_version: expectedVersion,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async adminIncludeInExpense(
@@ -1009,7 +1017,7 @@ export const dataService = {
       })),
       p_expected_version: expectedVersion,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async requestExpenseChange(
@@ -1040,7 +1048,7 @@ export const dataService = {
       },
       p_expected_version: input.expectedVersion,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return {
       appliedImmediately: Boolean((data as Record<string, unknown>)?.applied_immediately),
     };
@@ -1059,7 +1067,7 @@ export const dataService = {
       p_request_id: requestId,
       p_decision: decision,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return String((data as Record<string, unknown>)?.status ?? 'pending');
   },
 
@@ -1082,7 +1090,7 @@ export const dataService = {
       body: body.trim(),
       is_flagged: isFlagged,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async getPayeeUpi(user: AppUser, tripId: string, payeeMemberId: string): Promise<string | null> {
@@ -1093,7 +1101,7 @@ export const dataService = {
       p_trip_id: tripId,
       p_payee_member_id: payeeMemberId,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return data ? String(data) : null;
   },
 
@@ -1115,7 +1123,7 @@ export const dataService = {
       p_reference_number: input.referenceNumber ?? null,
       p_notes: input.notes ?? null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
     return String(data);
   },
 
@@ -1133,7 +1141,7 @@ export const dataService = {
       p_payment_id: paymentId,
       p_decision: decision,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async closeTrip(user: AppUser, tripId: string) {
@@ -1142,7 +1150,7 @@ export const dataService = {
       return;
     }
     const { error } = await supabase.rpc('rpc_close_trip', { p_trip_id: tripId });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async reopenTrip(user: AppUser, tripId: string) {
@@ -1151,7 +1159,7 @@ export const dataService = {
       return;
     }
     const { error } = await supabase.rpc('rpc_reopen_trip', { p_trip_id: tripId });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async updateBudget(user: AppUser, tripId: string, budgetMinor: number | null) {
@@ -1163,7 +1171,7 @@ export const dataService = {
       p_trip_id: tripId,
       p_budget_minor: budgetMinor,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async addVaultAttachment(
@@ -1189,7 +1197,7 @@ export const dataService = {
       const { error: upErr } = await supabase.storage
         .from('trip-vault')
         .upload(storagePath, input.file, { upsert: false });
-      if (upErr) throw upErr;
+      if (upErr) throw toError(upErr);
     }
     const { error } = await supabase.from('attachments').insert({
       trip_id: tripId,
@@ -1204,7 +1212,7 @@ export const dataService = {
       uploaded_by_member_id: myMemberId,
       allowed_member_ids: input.allowedMemberIds,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async deleteVaultAttachment(user: AppUser, tripId: string, attachment: VaultAttachment) {
@@ -1216,17 +1224,26 @@ export const dataService = {
       await supabase.storage.from('trip-vault').remove([attachment.storagePath]);
     }
     const { error } = await supabase.from('attachments').delete().eq('id', attachment.id);
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
-  async getVaultFileUrl(user: AppUser, tripId: string, storagePath: string): Promise<string> {
+  async getVaultFileUrl(
+    user: AppUser,
+    tripId: string,
+    storagePath: string,
+    downloadFilename?: string,
+  ): Promise<string> {
     if (user.mode === 'sandbox' || !supabase) {
       return sandboxApi.getVaultFileUrl(tripId, user.id, storagePath);
     }
     const { data, error } = await supabase.storage
       .from('trip-vault')
-      .createSignedUrl(storagePath, 120);
-    if (error || !data?.signedUrl) throw error ?? new Error('Could not generate signed link.');
+      .createSignedUrl(
+        storagePath,
+        120,
+        downloadFilename ? { download: downloadFilename } : undefined,
+      );
+    if (error || !data?.signedUrl) throw toError(error ?? new Error('Could not generate signed link.'));
     return data.signedUrl;
   },
 
@@ -1250,7 +1267,7 @@ export const dataService = {
     }
     const path = `${tripId}/receipts/${crypto.randomUUID()}-${file.name}`;
     const { error } = await supabase.storage.from('trip-vault').upload(path, file);
-    if (error) throw error;
+    if (error) throw toError(error);
     return path;
   },
 
@@ -1273,7 +1290,7 @@ export const dataService = {
         action_payload: o.actionPayload,
       })),
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async votePoll(
@@ -1291,7 +1308,7 @@ export const dataService = {
       { poll_id: pollId, option_id: optionId, member_id: myMemberId },
       { onConflict: 'poll_id,member_id' },
     );
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async applyPollWinner(user: AppUser, tripId: string, pollId: string) {
@@ -1300,7 +1317,7 @@ export const dataService = {
       return;
     }
     const { error } = await supabase.rpc('rpc_apply_poll_winner', { p_poll_id: pollId });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async createRallyPin(
@@ -1322,7 +1339,7 @@ export const dataService = {
       lat: input.lat ?? null,
       lng: input.lng ?? null,
     });
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async respondRallyPin(
@@ -1340,7 +1357,7 @@ export const dataService = {
       { rally_pin_id: rallyPinId, member_id: myMemberId, status, updated_at: new Date().toISOString() },
       { onConflict: 'rally_pin_id,member_id' },
     );
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async shareLiveLocation(
@@ -1366,7 +1383,7 @@ export const dataService = {
       },
       { onConflict: 'member_id' },
     );
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 
   async stopLiveLocation(user: AppUser, tripId: string, myMemberId: string) {
@@ -1378,6 +1395,6 @@ export const dataService = {
       .from('live_locations')
       .delete()
       .eq('member_id', myMemberId);
-    if (error) throw error;
+    if (error) throw toError(error);
   },
 };

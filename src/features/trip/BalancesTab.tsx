@@ -64,6 +64,8 @@ ChartJS.register(
   Tooltip,
   Legend,
 );
+ChartJS.defaults.color = '#334155';
+ChartJS.defaults.borderColor = 'rgba(15, 23, 42, 0.08)';
 
 export function BalancesTab({
   user,
@@ -330,13 +332,15 @@ export function BalancesTab({
         {
           data: values,
           backgroundColor: [
-            '#0f766e',
+            '#0d9488',
             '#0284c7',
-            '#d97706',
-            '#7c3aed',
-            '#db2777',
+            '#f59e0b',
+            '#8b5cf6',
+            '#ec4899',
             '#64748b',
           ],
+          borderColor: '#ffffff',
+          borderWidth: 2,
         },
       ],
     };
@@ -356,9 +360,11 @@ export function BalancesTab({
         {
           label: `Spend (${trip.currency})`,
           data: days.map((d) => (byDay.get(d) ?? 0) / factor),
-          borderColor: '#0f766e',
-          backgroundColor: 'rgba(15, 118, 110, 0.15)',
-          tension: 0.25,
+          borderColor: '#0d9488',
+          backgroundColor: 'rgba(13, 148, 136, 0.14)',
+          pointBackgroundColor: '#0284c7',
+          fill: true,
+          tension: 0.3,
         },
       ],
     };
@@ -372,12 +378,12 @@ export function BalancesTab({
         {
           label: 'Paid',
           data: members.map((m) => (ledgerById.get(m.id)?.paidMinor ?? 0) / factor),
-          backgroundColor: '#0f766e',
+          backgroundColor: '#0d9488',
         },
         {
           label: 'Consumed',
           data: members.map((m) => (ledgerById.get(m.id)?.consumedMinor ?? 0) / factor),
-          backgroundColor: '#94a3b8',
+          backgroundColor: '#8b5cf6',
         },
       ],
     };
@@ -407,9 +413,9 @@ export function BalancesTab({
               key={tab.id}
               type="button"
               onClick={() => setSubView(tab.id)}
-              className={`min-h-10 rounded-xl px-3 text-xs font-semibold transition ${
+              className={`min-h-10 rounded-xl px-3.5 text-xs font-semibold transition ${
                 subView === tab.id
-                  ? 'bg-teal-700 text-white'
+                  ? 'bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 text-white font-bold shadow-md shadow-teal-500/20'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
@@ -452,7 +458,7 @@ export function BalancesTab({
               <button
                 type="button"
                 onClick={() => setBudgetOpen(true)}
-                className="text-xs font-medium text-teal-700 hover:underline"
+                className="text-xs font-semibold text-teal-700 hover:text-teal-800 hover:underline"
               >
                 {trip.budgetMinor ? 'Edit budget' : '+ Set budget'}
               </button>
@@ -472,16 +478,16 @@ export function BalancesTab({
                 <div
                   className={`h-full transition-all ${
                     (budgetPct ?? 0) >= 100
-                      ? 'bg-red-600'
+                      ? 'bg-gradient-to-r from-rose-500 to-pink-500'
                       : (budgetPct ?? 0) >= 80
-                        ? 'bg-amber-500'
-                        : 'bg-teal-600'
+                        ? 'bg-gradient-to-r from-amber-400 to-orange-500'
+                        : 'bg-gradient-to-r from-teal-500 via-cyan-500 to-violet-500'
                   }`}
                   style={{ width: `${Math.min(100, budgetPct ?? 0)}%` }}
                 />
               </div>
               {(budgetPct ?? 0) >= 100 && (
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-700">
                   <AlertTriangle className="h-4 w-4" />
                   Budget exceeded (100%+ reached)
                 </div>
@@ -500,9 +506,9 @@ export function BalancesTab({
       )}
 
       {subView === 'balances' && (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:items-start">
           {/* Live Member Balances */}
-          <Card className="space-y-3">
+          <Card className="space-y-3 xl:col-span-5">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold text-slate-900">Live Net Balances</h3>
               <span className="text-xs text-slate-500">Confirmed payments only</span>
@@ -531,7 +537,7 @@ export function BalancesTab({
                         l.balanceMinor > 0
                           ? 'text-emerald-600'
                           : l.balanceMinor < 0
-                            ? 'text-red-600'
+                            ? 'text-rose-600'
                             : 'text-slate-500'
                       }`}
                     >
@@ -549,7 +555,7 @@ export function BalancesTab({
           </Card>
 
           {/* Minimum-Transfer Settlement Plan */}
-          <Card className="space-y-3">
+          <Card className="space-y-3 xl:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -599,13 +605,13 @@ export function BalancesTab({
                   return (
                     <div
                       key={`${t.fromMemberId}-${t.toMemberId}-${i}`}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/90 p-3"
                     >
                       <div className="flex flex-wrap items-center gap-1.5 text-sm">
                         <span className="font-semibold text-slate-900">{fromName}</span>
                         <ArrowRight className="h-4 w-4 text-slate-400" />
                         <span className="font-semibold text-slate-900">{toName}</span>
-                        <span className="ml-1 font-bold text-teal-800">
+                        <span className="ml-1 font-bold text-teal-700">
                           {formatMinor(t.amountMinor, trip.currency, { compactWhole: true })}
                         </span>
                       </div>
@@ -724,14 +730,14 @@ export function BalancesTab({
                   return (
                     <div
                       key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
                     >
                       <div className="space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm text-slate-900">
                           <span className="font-semibold">{fromName}</span>
                           <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                           <span className="font-semibold">{toName}</span>
-                          <span className="font-bold text-slate-900">
+                          <span className="font-bold text-teal-700">
                             {formatMinor(p.amountMinor, trip.currency, { compactWhole: true })}
                           </span>
                           <Badge
@@ -793,7 +799,7 @@ export function BalancesTab({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                  <BarChart3 className="h-5 w-5 text-teal-700" />
+                  <BarChart3 className="h-5 w-5 text-teal-600" />
                   Trip Spend Analysis
                 </h3>
                 <p className="text-xs text-slate-500">
@@ -825,15 +831,15 @@ export function BalancesTab({
             </div>
 
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <div className="rounded-xl bg-slate-50 p-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
                 <div className="text-xs text-slate-500">Total Trip Cost</div>
                 <div className="text-lg font-bold text-slate-900">
                   {formatMinor(totalCostMinor, trip.currency, { compactWhole: true })}
                 </div>
               </div>
-              <div className="rounded-xl bg-slate-50 p-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3">
                 <div className="text-xs text-slate-500">Avg per Active Member</div>
-                <div className="text-lg font-bold text-slate-900">
+                <div className="text-lg font-bold text-cyan-700">
                   {formatMinor(
                     Math.round(totalCostMinor / activeMemberCount),
                     trip.currency,
@@ -841,9 +847,9 @@ export function BalancesTab({
                   )}
                 </div>
               </div>
-              <div className="col-span-2 rounded-xl bg-slate-50 p-3 sm:col-span-1">
-                <div className="text-xs text-slate-500">Transfers to Settle</div>
-                <div className="text-lg font-bold text-teal-800">{transfers.length}</div>
+              <div className="col-span-2 rounded-xl border border-teal-200 bg-teal-50/80 p-3 sm:col-span-1">
+                <div className="text-xs text-teal-800">Transfers to Settle</div>
+                <div className="text-lg font-bold text-teal-700">{transfers.length}</div>
               </div>
             </div>
           </Card>
@@ -969,7 +975,7 @@ export function BalancesTab({
                     onClick={() =>
                       copyText('name', memberById.get(toId)?.displayName ?? '')
                     }
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-50"
                   >
                     {copiedKey === 'name' ? 'Copied' : 'Copy'}
                   </button>
@@ -984,7 +990,7 @@ export function BalancesTab({
                     <button
                       type="button"
                       onClick={() => copyText('upi', revealedUpi)}
-                      className="rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-sans font-semibold text-teal-800"
+                      className="rounded-lg border border-teal-300 bg-teal-50 px-2 py-1 text-[11px] font-sans font-semibold text-teal-800 hover:bg-teal-100"
                     >
                       {copiedKey === 'upi' ? 'Copied!' : 'Copy UPI ID'}
                     </button>
@@ -999,7 +1005,7 @@ export function BalancesTab({
                   <img
                     src={qrDataUrl}
                     alt="UPI Payment QR Code"
-                    className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2"
+                    className="h-44 w-44 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
                   />
                   <p className="text-center text-[11px] text-slate-500">
                     Scan from your UPI app when together, or copy the UPI ID above. Payee must confirm below before balances update.

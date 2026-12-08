@@ -1183,6 +1183,7 @@ export const sandboxApi = {
     leg.version += 1;
     leg.updatedAt = new Date().toISOString();
     saveDb(db, tripId);
+    return leg.version;
   },
 
   addExpense(
@@ -1484,6 +1485,7 @@ export const sandboxApi = {
     }
 
     const nextStatus = evaluateChangeRequestStatus({
+      requestType: req.requestType,
       requestedByMemberId: req.requestedByMemberId,
       affectedMemberIds: req.affectedMemberIds,
       worseOffMemberIds: req.worseOffMemberIds,

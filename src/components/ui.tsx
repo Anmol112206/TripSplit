@@ -15,14 +15,18 @@ export function Button({
   loading?: boolean;
 }) {
   const base =
-    'inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer';
-  const sizeCls = size === 'sm' ? 'min-h-11 px-3 text-sm' : 'min-h-11 px-4 text-sm';
+    'inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-[0.98]';
+  const sizeCls = size === 'sm' ? 'min-h-11 px-3.5 text-sm' : 'min-h-11 px-4.5 text-sm';
   const varCls: Record<string, string> = {
-    primary: 'bg-teal-700 text-white hover:bg-teal-800 shadow-xs',
-    secondary: 'bg-slate-100 text-slate-900 hover:bg-slate-200',
-    outline: 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50',
-    danger: 'bg-red-600 text-white hover:bg-red-700',
-    ghost: 'text-slate-700 hover:bg-slate-100',
+    primary:
+      'bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 text-white font-bold hover:brightness-110 shadow-md shadow-teal-500/25',
+    secondary:
+      'bg-slate-100 text-slate-800 border border-slate-200 hover:bg-slate-200/80',
+    outline:
+      'border border-slate-200 bg-white/95 text-slate-800 hover:border-teal-400 hover:bg-teal-50/70 hover:text-teal-900',
+    danger:
+      'bg-gradient-to-r from-rose-600 to-pink-600 text-white hover:brightness-110 shadow-md shadow-rose-500/20',
+    ghost: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
   };
   return (
     <button
@@ -44,7 +48,9 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div className={`rounded-2xl border border-slate-200 bg-white p-4 shadow-xs ${className}`}>
+    <div
+      className={`animate-enter rounded-2xl border border-slate-200/90 bg-white/90 p-4 sm:p-5 text-slate-900 shadow-lg shadow-slate-900/[0.04] backdrop-blur-xl transition-all duration-200 ${className}`}
+    >
       {children}
     </div>
   );
@@ -58,15 +64,15 @@ export function Badge({
   tone?: 'slate' | 'teal' | 'amber' | 'red' | 'emerald';
 }) {
   const tones: Record<string, string> = {
-    slate: 'bg-slate-100 text-slate-700',
+    slate: 'bg-slate-100 text-slate-700 border border-slate-200',
     teal: 'bg-teal-50 text-teal-800 border border-teal-200',
     amber: 'bg-amber-50 text-amber-800 border border-amber-200',
-    red: 'bg-red-50 text-red-700 border border-red-200',
+    red: 'bg-rose-50 text-rose-800 border border-rose-200',
     emerald: 'bg-emerald-50 text-emerald-800 border border-emerald-200',
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium ${tones[tone]}`}
+      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${tones[tone]}`}
     >
       {children}
     </span>
@@ -75,9 +81,11 @@ export function Badge({
 
 export function LoadingState({ message = 'Loading…' }: { message?: string }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 py-12 text-slate-500">
-      <Loader2 className="h-7 w-7 animate-spin text-teal-700" />
-      <p className="text-sm">{message}</p>
+    <div className="flex flex-col items-center justify-center gap-3 py-14 text-slate-600">
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-600 shadow-md shadow-teal-500/15">
+        <Loader2 className="h-6 w-6 animate-spin" />
+      </div>
+      <p className="text-sm font-medium">{message}</p>
     </div>
   );
 }
@@ -94,10 +102,14 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center">
-      {icon && <div className="mb-3 text-slate-400">{icon}</div>}
-      <h3 className="text-base font-semibold text-slate-900">{title}</h3>
-      <p className="mt-1 max-w-sm text-sm text-slate-600">{description}</p>
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/80 px-5 py-10 text-center backdrop-blur-md">
+      {icon && (
+        <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-slate-50 text-teal-600">
+          {icon}
+        </div>
+      )}
+      <h3 className="text-base font-bold text-slate-900">{title}</h3>
+      <p className="mt-1 max-w-md text-sm text-slate-500">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -113,11 +125,11 @@ export function ErrorState({
   return (
     <div
       role="alert"
-      className="flex flex-col gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-900"
+      className="flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50/95 p-4 text-rose-900 backdrop-blur-md"
     >
       <div className="flex items-start gap-2.5">
-        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-        <div className="text-sm">{message}</div>
+        <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+        <div className="text-sm font-medium">{message}</div>
       </div>
       {onRetry && (
         <div>
@@ -144,19 +156,19 @@ export function Modal({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-4 shadow-xl sm:rounded-2xl sm:p-6">
+      <div className="animate-enter max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-2xl shadow-slate-900/20 sm:rounded-2xl sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
+          <h2 className="text-lg font-bold text-slate-900">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+            className="flex min-h-11 min-w-11 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <X className="h-5 w-5" />
           </button>
@@ -182,4 +194,4 @@ export function InputLabel({
 }
 
 export const inputCls =
-  'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20';
+  'min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20';

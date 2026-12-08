@@ -108,12 +108,14 @@ describe('PRD End-to-End Checks (Sandbox API)', () => {
   });
 
   it('keeps balances unchanged on rejected payment and enforces payee-only confirm', () => {
+    const start = new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10);
+    const end = new Date(Date.now() + 4 * 86400 * 1000).toISOString().slice(0, 10);
     const { tripId, joinCode } = sandboxApi.createTrip('u-aman', {
       name: 'Pay Trip',
       origin: 'A',
       destination: 'B',
-      startDate: '2026-12-07',
-      endDate: '2026-12-10',
+      startDate: start,
+      endDate: end,
       currency: 'INR',
       timezone: 'Asia/Kolkata',
       displayName: 'Aman',
@@ -128,7 +130,7 @@ describe('PRD End-to-End Checks (Sandbox API)', () => {
       title: 'Cab',
       amountMinor: 20000,
       category: 'transport',
-      occurredAt: '2026-12-07T10:00:00Z',
+      occurredAt: new Date().toISOString(),
       payerId: amanId,
       splitType: 'equal',
       isFixedCost: false,
@@ -275,5 +277,73 @@ describe('PRD End-to-End Checks (Sandbox API)', () => {
     const bAfter = sandboxApi.fetchTripBundle(tripId, aman.id);
     expect(bAfter.invites).toHaveLength(0);
     expect(bAfter.members.some((m) => m.email === 'neha@test.com')).toBe(true);
+  });
+
+  it('prevents deleting another member or shared expense until ALL involved members accept', () => {
+    const start = new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10);
+    const end = new Date(Date.now() + 4 * 86400 * 1000).toISOString().slice(0, 10);
+    const { tripId, joinCode } = sandboxApi.createTrip('u-aman', {
+      name: 'Protected Delete Trip',
+      origin: 'A',
+      destination: 'B',
+      startDate: start,
+      endDate: end,
+      currency: 'INR',
+      timezone: 'Asia/Kolkata',
+      displayName: 'Aman',
+    });
+    sandboxApi.joinTripByCode('u-riya', joinCode, 'Riya');
+    sandboxApi.joinTripByCode('u-karan', joinCode, 'Karan');
+    const b = sandboxApi.fetchTripBundle(tripId, 'u-aman');
+    const amanId = b.members.find((m) => m.displayName === 'Aman')!.id;
+    const riyaId = b.members.find((m) => m.displayName === 'Riya')!.id;
+    const karanId = b.members.find((m) => m.displayName === 'Karan')!.id;
+
+    const expId = sandboxApi.addExpense(tripId, 'u-aman', {
+      clientId: 'prot-1',
+      title: 'Hotel Booking',
+      amountMinor: 30000,
+      category: 'stay',
+      occurredAt: new Date().toISOString(),
+      payerId: amanId,
+      splitType: 'equal',
+      isFixedCost: true,
+      notes: null,
+      receiptPath: null,
+      shares: [
+        { memberId: amanId, amountMinor: 10000, adminOverride: false },
+        { memberId: riyaId, amountMinor: 10000, adminOverride: false },
+        { memberId: karanId, amountMinor: 10000, adminOverride: false },
+      ],
+    });
+
+    // Riya requests deletion -> cannot delete immediately
+    const req1 = sandboxApi.requestExpenseChange(tripId, 'u-riya', {
+      expenseId: expId,
+      requestType: 'void',
+      reason: 'Mistaken entry',
+      proposedPayload: {
+        amountMinor: 30000,
+        occurredAt: new Date().toISOString(),
+        payerId: amanId,
+        splitType: 'equal',
+        shares: [
+          { memberId: amanId, amountMinor: 10000 },
+          { memberId: riyaId, amountMinor: 10000 },
+          { memberId: karanId, amountMinor: 10000 },
+        ],
+      },
+      expectedVersion: 1,
+    });
+    expect(req1.appliedImmediately).toBe(false);
+
+    const crId = sandboxApi.fetchTripBundle(tripId, 'u-aman').changeRequests[0].id;
+    // Aman accepts, but Karan hasn't accepted yet -> expense stays active
+    expect(sandboxApi.voteChangeRequest(tripId, 'u-aman', crId, 'approve')).toBe('pending');
+    expect(sandboxApi.fetchTripBundle(tripId, 'u-aman').expenses[0].status).toBe('active');
+
+    // Karan accepts -> unanimous (3/3) -> now expense is voided
+    expect(sandboxApi.voteChangeRequest(tripId, 'u-karan', crId, 'approve')).toBe('approved');
+    expect(sandboxApi.fetchTripBundle(tripId, 'u-aman').expenses[0].status).toBe('void');
   });
 });

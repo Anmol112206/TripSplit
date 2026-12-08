@@ -623,12 +623,18 @@ export function analyzeExpenseChangeImpact(params: {
 /**
  * Evaluates whether a pending change request passes, is rejected, or remains pending.
  * Rules:
- * - A rejection from anyone worse off closes the request as 'rejected'.
- * - Normal rule: everyone worse off approves AND at least one person other than requester approves.
- * - 24h silent rule: if >= 24 hours elapsed since createdAt, no worse-off rejection,
- *   majority (> 50%) of affected members approved, AND at least one person other than requester approved.
+ * - For 'void' (deleting an expense):
+ *   - Requires unanimous acceptance ('approve') from EVERY member in affectedMemberIds.
+ *   - Any rejection from ANY affected member immediately closes the request as 'rejected'.
+ *   - Never auto-passes via 24h timeout so nobody's expense is deleted silently.
+ * - For 'edit' / 'restore':
+ *   - A rejection from anyone worse off closes the request as 'rejected'.
+ *   - Normal rule: everyone worse off approves AND at least one person other than requester approves.
+ *   - 24h silent rule: if >= 24 hours elapsed since createdAt, no worse-off rejection,
+ *     majority (> 50%) of affected members approved, AND at least one person other than requester approved.
  */
 export function evaluateChangeRequestStatus(params: {
+  requestType?: 'edit' | 'void' | 'restore';
   requestedByMemberId: string;
   affectedMemberIds: string[];
   worseOffMemberIds: string[];
@@ -636,16 +642,30 @@ export function evaluateChangeRequestStatus(params: {
   createdAtIso: string;
   nowIso?: string;
 }): 'pending' | 'approved' | 'rejected' {
+  const requestType = params.requestType ?? 'edit';
+  const affectedSet = new Set(params.affectedMemberIds);
   const worseOffSet = new Set(params.worseOffMemberIds);
   const approvedSet = new Set<string>();
 
   for (const vote of params.approvals) {
-    if (vote.decision === 'reject' && worseOffSet.has(vote.memberId)) {
-      return 'rejected';
+    if (vote.decision === 'reject') {
+      if (requestType === 'void' && affectedSet.has(vote.memberId)) {
+        return 'rejected';
+      }
+      if (worseOffSet.has(vote.memberId)) {
+        return 'rejected';
+      }
     }
     if (vote.decision === 'approve') {
       approvedSet.add(vote.memberId);
     }
+  }
+
+  if (requestType === 'void') {
+    const allAffectedApproved =
+      params.affectedMemberIds.length > 0 &&
+      params.affectedMemberIds.every((id) => approvedSet.has(id));
+    return allAffectedApproved ? 'approved' : 'pending';
   }
 
   const hasNonRequesterApproval = Array.from(approvedSet).some(

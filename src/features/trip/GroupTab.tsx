@@ -82,17 +82,27 @@ function LiveLocationMap({
         .bindPopup(`${name} (${ageLabel(loc.updatedAt)})`)
         .addTo(map);
     }
-    if (pts.length) {
+    if (pts.length >= 2) {
       map.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 15 });
+    } else if (pts.length === 1) {
+      map.setView(pts[0], 14);
+    }
+    const timer = window.setTimeout(() => map.invalidateSize(), 150);
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => map.invalidateSize());
+      observer.observe(ref.current);
     }
     return () => {
+      window.clearTimeout(timer);
+      observer?.disconnect();
       mapRef.current?.remove();
       mapRef.current = null;
     };
   }, [locations, memberById]);
 
   if (locations.length === 0) return null;
-  return <div ref={ref} className="h-48 w-full rounded-xl border border-slate-200 z-0" />;
+  return <div ref={ref} className="z-0 h-56 w-full overflow-hidden rounded-xl border border-slate-200 shadow-sm" />;
 }
 
 export function GroupTab({
@@ -198,12 +208,37 @@ export function GroupTab({
 
   // Live location state (never on by default!)
   const [sharingLoc, setSharingLoc] = useState(
-    liveLocations.some((l) => l.memberId === myMemberId),
+    liveLocations.some(
+      (l) =>
+        l.memberId === myMemberId &&
+        Date.now() - Date.parse(l.updatedAt) <= 15 * 60 * 1000,
+    ),
   );
+  const [, setTick] = useState(0);
 
   useEffect(() => {
-    setSharingLoc(liveLocations.some((l) => l.memberId === myMemberId));
+    setSharingLoc(
+      liveLocations.some(
+        (l) =>
+          l.memberId === myMemberId &&
+          Date.now() - Date.parse(l.updatedAt) <= 15 * 60 * 1000,
+      ),
+    );
   }, [liveLocations, myMemberId]);
+
+  useEffect(() => {
+    if (!sharingLoc) return;
+    const id = window.setInterval(() => setTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [sharingLoc]);
+
+  const freshLocations = useMemo(
+    () =>
+      liveLocations.filter(
+        (l) => Date.now() - Date.parse(l.updatedAt) <= 15 * 60 * 1000,
+      ),
+    [liveLocations],
+  );
 
   const pendingRequests = changeRequests.filter((c) => c.status === 'pending');
 
@@ -434,7 +469,7 @@ export function GroupTab({
         {(
           [
             { id: 'approvals', label: `Trust & Log (${pendingRequests.length})`, icon: Shield },
-            { id: 'vault', label: `Vault (${attachments.length})`, icon: Ticket },
+            { id: 'vault', label: `Shared Media & Vault (${attachments.length})`, icon: Ticket },
             { id: 'polls', label: `Polls (${polls.length})`, icon: Vote },
             { id: 'rally', label: 'Rally & Map', icon: Navigation },
             { id: 'members', label: `Members (${members.length})`, icon: Users },
@@ -446,9 +481,9 @@ export function GroupTab({
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id)}
-              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition ${
+              className={`inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold transition ${
                 subTab === t.id
-                  ? 'bg-teal-700 text-white'
+                  ? 'bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 text-white font-bold shadow-md shadow-teal-500/20'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
@@ -463,7 +498,7 @@ export function GroupTab({
 
       {/* 1. APPROVALS & AUDIT LOG */}
       {subTab === 'approvals' && (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-start">
           <Card className="space-y-3">
             <h3 className="text-base font-bold text-slate-900">
               Expense Change Requests
@@ -486,7 +521,7 @@ export function GroupTab({
                   return (
                     <div
                       key={req.id}
-                      className="space-y-2 rounded-xl border border-slate-200 p-3"
+                      className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -501,8 +536,14 @@ export function GroupTab({
                           >
                             {req.status}
                           </Badge>
+                          {req.requestType === 'void' && (
+                            <Badge tone="red">Delete · Unanimous Required</Badge>
+                          )}
                           <span className="text-sm font-semibold text-slate-900">
-                            {req.requestType.toUpperCase()}: {exp?.title ?? 'Expense'}
+                            {req.requestType === 'void'
+                              ? 'DELETE'
+                              : req.requestType.toUpperCase()}
+                            : {exp?.title ?? 'Expense'}
                           </span>
                         </div>
                         <span className="text-xs text-slate-500">
@@ -513,7 +554,7 @@ export function GroupTab({
                       {req.requestType === 'edit' && exp && (
                         <div className="text-xs text-slate-700">
                           {formatMinor(exp.amountMinor, trip.currency)} →{' '}
-                          <strong>
+                          <strong className="text-slate-900">
                             {formatMinor(req.proposedPayload.amountMinor, trip.currency)}
                           </strong>
                           {' · '}Payer:{' '}
@@ -524,25 +565,59 @@ export function GroupTab({
                         <p className="text-xs italic text-slate-600">&quot;{req.reason}&quot;</p>
                       )}
 
-                      <div className="flex flex-wrap gap-1 text-[11px] text-slate-600">
-                        <span>
-                          Worse off:{' '}
-                          {req.worseOffMemberIds.length > 0
-                            ? req.worseOffMemberIds
-                                .map((id) => memberById.get(id)?.displayName ?? id)
-                                .join(', ')
-                            : 'None'}
-                        </span>
-                        <span>·</span>
-                        <span>
-                          Approvals:{' '}
-                          {req.approvals.filter((a) => a.decision === 'approve').length}/
-                          {req.affectedMemberIds.length}
-                        </span>
-                        {req.status === 'pending' && hoursOld >= 24 && (
-                          <Badge tone="teal">24h majority rule active</Badge>
-                        )}
-                      </div>
+                      {req.requestType === 'void' ? (
+                        <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2.5 text-[11px]">
+                          <div className="font-semibold text-slate-800">
+                            Member Acceptance ({req.approvals.filter((a) => a.decision === 'approve').length}/
+                            {req.affectedMemberIds.length} accepted — all required to delete):
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {req.affectedMemberIds.map((mId) => {
+                              const vote = req.approvals.find((a) => a.memberId === mId);
+                              const name = memberById.get(mId)?.displayName ?? 'Member';
+                              return (
+                                <Badge
+                                  key={mId}
+                                  tone={
+                                    vote?.decision === 'approve'
+                                      ? 'emerald'
+                                      : vote?.decision === 'reject'
+                                        ? 'red'
+                                        : 'amber'
+                                  }
+                                >
+                                  {name}:{' '}
+                                  {vote?.decision === 'approve'
+                                    ? 'Accepted'
+                                    : vote?.decision === 'reject'
+                                      ? 'Rejected'
+                                      : 'Waiting'}
+                                </Badge>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1 text-[11px] text-slate-600">
+                          <span>
+                            Worse off:{' '}
+                            {req.worseOffMemberIds.length > 0
+                              ? req.worseOffMemberIds
+                                  .map((id) => memberById.get(id)?.displayName ?? id)
+                                  .join(', ')
+                              : 'None'}
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Approvals:{' '}
+                            {req.approvals.filter((a) => a.decision === 'approve').length}/
+                            {req.affectedMemberIds.length}
+                          </span>
+                          {req.status === 'pending' && hoursOld >= 24 && (
+                            <Badge tone="teal">24h majority rule active</Badge>
+                          )}
+                        </div>
+                      )}
 
                       {req.status === 'pending' && amAffected && (
                         <div className="flex flex-wrap gap-2 pt-1">
@@ -553,7 +628,7 @@ export function GroupTab({
                             variant={myVote?.decision === 'approve' ? 'primary' : 'outline'}
                           >
                             <Check className="h-4 w-4" />
-                            Approve
+                            {req.requestType === 'void' ? 'Accept Delete' : 'Approve'}
                           </Button>
                           <Button
                             size="sm"
@@ -564,7 +639,7 @@ export function GroupTab({
                             <X className="h-4 w-4" />
                             Reject
                           </Button>
-                          {hoursOld >= 24 && (
+                          {req.requestType !== 'void' && hoursOld >= 24 && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -586,14 +661,14 @@ export function GroupTab({
 
           <Card className="space-y-3">
             <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-              <History className="h-4 w-4 text-teal-700" />
+              <History className="h-4 w-4 text-teal-600" />
               Immutable Activity Log
             </h3>
             <div className="max-h-80 space-y-1.5 overflow-y-auto">
               {auditLog.map((entry) => (
                 <div
                   key={entry.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
                 >
                   <div>
                     <span className="font-semibold text-slate-900">
@@ -601,7 +676,7 @@ export function GroupTab({
                         ? memberById.get(entry.actorMemberId)?.displayName ?? 'Member'
                         : 'System'}
                     </span>{' '}
-                    <span className="font-mono text-teal-800">{entry.action}</span>{' '}
+                    <span className="font-mono text-teal-700">{entry.action}</span>{' '}
                     <span className="text-slate-500">({entry.entityType})</span>
                   </div>
                   <span className="text-[11px] text-slate-400">
@@ -620,17 +695,25 @@ export function GroupTab({
       {/* 2. TICKET & BOOKING VAULT */}
       {subTab === 'vault' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-slate-900">Ticket &amp; Booking Vault</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                Shared Media, Photos &amp; Ticket Vault
+              </h3>
               <p className="text-xs text-slate-500">
-                Private PNRs, PDFs, and vouchers (5 MB max) with per-booking access control.
+                Upload tickets, PDFs, trip photos, or PNR notes (≤ 5 MB). Visible to all trip members by default and downloadable by each member.
               </p>
             </div>
             {canEdit && (
-              <Button size="sm" onClick={() => setVaultOpen(true)}>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setVKind('file');
+                  setVaultOpen(true);
+                }}
+              >
                 <Plus className="h-4 w-4" />
-                Add Booking
+                Upload Photo / Ticket
               </Button>
             )}
           </div>
@@ -638,35 +721,46 @@ export function GroupTab({
           {attachments.length === 0 ? (
             <EmptyState
               icon={<Ticket className="h-9 w-9" />}
-              title="No bookings saved yet"
-              description="Attach train PNRs, flight tickets, or hotel vouchers to stops or travel legs for offline-ready gate access."
+              title="No shared media or tickets yet"
+              description="Upload train PNRs, flight tickets, hotel vouchers, or group photos so every member can view and download them."
             />
           ) : (
-            <div className="space-y-2.5">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
               {attachments.map((att) => {
                 const isUnlinked = !att.stopId && !att.legId;
                 const linkedLabel = att.stopId
                   ? `Stop: ${stopById.get(att.stopId)?.place ?? 'Unknown'}`
                   : att.legId
                     ? `Leg: ${legLabel(att.legId)}`
-                    : 'Unlinked booking';
+                    : 'Shared with group';
                 const canDelete =
                   att.uploadedByMemberId === myMemberId || isAdmin;
+                const kindBadge =
+                  att.kind === 'text'
+                    ? 'Text / PNR'
+                    : att.mimeType?.startsWith('image/')
+                      ? 'Photo'
+                      : 'Document';
 
                 return (
-                  <Card key={att.id} className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-1">
+                  <Card key={att.id} className="flex flex-col justify-between gap-3">
+                    <div className="space-y-1.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <FileText className="h-4 w-4 text-teal-700" />
+                        <FileText className="h-4 w-4 shrink-0 text-teal-600" />
                         <span className="text-sm font-semibold text-slate-900">
                           {att.title}
                         </span>
-                        <Badge tone={isUnlinked ? 'amber' : 'teal'}>{linkedLabel}</Badge>
-                        {att.allowedMemberIds && (
-                          <Badge tone="slate">
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Badge tone="slate">{kindBadge}</Badge>
+                        <Badge tone={isUnlinked ? 'slate' : 'teal'}>{linkedLabel}</Badge>
+                        {att.allowedMemberIds ? (
+                          <Badge tone="amber">
                             <Lock className="h-3 w-3" />
                             Restricted ({att.allowedMemberIds.length})
                           </Badge>
+                        ) : (
+                          <Badge tone="emerald">Visible to all members</Badge>
                         )}
                       </div>
                       <p className="text-xs text-slate-500">
@@ -675,14 +769,57 @@ export function GroupTab({
                       </p>
                     </div>
 
-                    <div className="flex gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-2.5">
                       <Button
                         size="sm"
                         variant="outline"
                         onClick={() => onOpenAttachment(att)}
                       >
                         <ExternalLink className="h-4 w-4" />
-                        Gate View
+                        View
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={async () => {
+                          try {
+                            if (att.kind === 'text') {
+                              const blob = new Blob([att.textContent ?? att.title], {
+                                type: 'text/plain;charset=utf-8',
+                              });
+                              const blobUrl = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = blobUrl;
+                              a.download = `${att.title.replace(/[^a-z0-9._-]+/gi, '_')}.txt`;
+                              document.body.appendChild(a);
+                              a.click();
+                              document.body.removeChild(a);
+                              URL.revokeObjectURL(blobUrl);
+                            } else if (att.storagePath) {
+                              const dlName =
+                                att.storagePath.split('/').pop() || att.title;
+                              const dlUrl = await dataService.getVaultFileUrl(
+                                user,
+                                trip.id,
+                                att.storagePath,
+                                dlName,
+                              );
+                              const a = document.createElement('a');
+                              a.href = dlUrl;
+                              a.download = dlName;
+                              document.body.appendChild(a);
+                              a.click();
+                              document.body.removeChild(a);
+                            }
+                          } catch (e) {
+                            setError(
+                              e instanceof Error ? e.message : 'Download failed.',
+                            );
+                          }
+                        }}
+                      >
+                        <Download className="h-4 w-4" />
+                        Download
                       </Button>
                       {canDelete && (
                         <Button
@@ -697,7 +834,7 @@ export function GroupTab({
                               )
                           }
                         >
-                          <Trash2 className="h-4 w-4 text-red-600" />
+                          <Trash2 className="h-4 w-4 text-rose-600" />
                         </Button>
                       )}
                     </div>
@@ -734,7 +871,7 @@ export function GroupTab({
               description="Create a poll to vote on adding a stop, switching travel mode, or dinner plans."
             />
           ) : (
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
               {polls.map((poll) => {
                 const activeCount = members.filter((m) => m.isActive).length;
                 const myVote = poll.votes.find((v) => v.memberId === myMemberId);
@@ -788,7 +925,7 @@ export function GroupTab({
                             }
                             className={`relative flex min-h-11 w-full items-center justify-between overflow-hidden rounded-xl border px-3 text-left text-sm transition ${
                               selected
-                                ? 'border-teal-700 bg-teal-50 font-semibold text-teal-950'
+                                ? 'border-teal-600 bg-teal-50 font-semibold text-teal-950 shadow-xs'
                                 : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                             }`}
                           >
@@ -871,7 +1008,7 @@ export function GroupTab({
                   return (
                     <div
                       key={pin.id}
-                      className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/50 p-3"
+                      className="space-y-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="font-semibold text-slate-900">{pin.place}</div>
@@ -918,7 +1055,7 @@ export function GroupTab({
                           href={waUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-medium text-emerald-800"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
                         >
                           <MessageCircle className="h-4 w-4" />
                           Share to WhatsApp
@@ -956,27 +1093,86 @@ export function GroupTab({
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
-              <strong>Browser limit:</strong> A web app cannot reliably update location or send push alerts while closed or in the background. Keep this tab open while coordinating a meetup.
+              <strong className="text-slate-900">Browser limit:</strong> A web app cannot reliably update location or send push alerts while closed or in the background. Keep this tab open while coordinating a meetup.
             </div>
 
-            {sharingLoc && (
+            {!sharingLoc ? (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-center text-xs text-slate-600">
+                Location sharing is <strong className="text-slate-900">OFF</strong>. Turn on{' '}
+                <strong className="text-teal-700">Share My Location</strong> above to broadcast your current GPS pin and see teammates who are also sharing right now.
+              </div>
+            ) : (
               <>
-                <LiveLocationMap locations={liveLocations} memberById={memberById} />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-teal-900">
+                  <span>
+                    Sharing active in foreground ({freshLocations.length}{' '}
+                    {freshLocations.length === 1 ? 'person' : 'people'} visible).
+                  </span>
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={busy}
+                      onClick={() => {
+                        if (!navigator.geolocation) return;
+                        setBusy(true);
+                        navigator.geolocation.getCurrentPosition(
+                          async (pos) => {
+                            try {
+                              await dataService.shareLiveLocation(
+                                user,
+                                trip.id,
+                                myMemberId,
+                                pos.coords.latitude,
+                                pos.coords.longitude,
+                                pos.coords.accuracy ?? null,
+                              );
+                              onRefresh();
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'GPS update failed');
+                            } finally {
+                              setBusy(false);
+                            }
+                          },
+                          (gErr) => {
+                            setBusy(false);
+                            setError(`GPS unavailable: ${gErr.message}`);
+                          },
+                          { enableHighAccuracy: true, timeout: 10000 },
+                        );
+                      }}
+                    >
+                      Refresh My GPS
+                    </Button>
+                  )}
+                </div>
+                <LiveLocationMap locations={freshLocations} memberById={memberById} />
                 <div className="space-y-1.5">
-                  {liveLocations.map((loc) => (
+                  {freshLocations.map((loc) => (
                     <div
                       key={loc.memberId}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs"
                     >
-                      <span className="font-semibold text-slate-900">
-                        {memberById.get(loc.memberId)?.displayName ?? 'Member'}
-                      </span>
-                      <span className="text-slate-600">
-                        Updated {ageLabel(loc.updatedAt)}
-                        {loc.accuracyMeters
-                          ? ` (±${Math.round(loc.accuracyMeters)}m)`
-                          : ''}
-                      </span>
+                      <div>
+                        <span className="font-semibold text-slate-900">
+                          {memberById.get(loc.memberId)?.displayName ?? 'Member'}
+                          {loc.memberId === myMemberId ? ' (You)' : ''}
+                        </span>
+                        <span className="ml-2 text-slate-500">
+                          Updated {ageLabel(loc.updatedAt)}
+                          {loc.accuracyMeters
+                            ? ` (±${Math.round(loc.accuracyMeters)}m)`
+                            : ''}
+                        </span>
+                      </div>
+                      <a
+                        href={`https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lng}#map=16/${loc.lat}/${loc.lng}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-teal-700 hover:underline"
+                      >
+                        Open map pin
+                      </a>
                     </div>
                   ))}
                 </div>
@@ -1086,7 +1282,7 @@ export function GroupTab({
                                   setError(e instanceof Error ? e.message : 'Cancel failed'),
                                 )
                             }
-                            className="inline-flex min-h-9 items-center rounded-lg border border-red-200 bg-white px-2.5 font-medium text-red-700 hover:bg-red-50"
+                            className="inline-flex min-h-9 items-center rounded-lg border border-rose-200 bg-white px-2.5 font-medium text-rose-700 hover:bg-rose-50"
                           >
                             Cancel
                           </button>
@@ -1098,10 +1294,10 @@ export function GroupTab({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
               <div>
                 <div className="text-xs text-slate-500">Shareable Join Code</div>
-                <div className="font-mono text-lg font-bold tracking-widest text-teal-800">
+                <div className="font-mono text-lg font-bold tracking-widest text-teal-700">
                   {trip.joinCode}
                 </div>
               </div>
@@ -1202,7 +1398,7 @@ export function GroupTab({
                             setLeaveAtLocal(d.toISOString().slice(0, 16));
                           }}
                         >
-                          <UserMinus className="h-4 w-4 text-red-600" />
+                          <UserMinus className="h-4 w-4 text-rose-600" />
                           {m.id === myMemberId ? 'Leave Trip' : 'Mark Left'}
                         </Button>
                       )}
@@ -1292,7 +1488,7 @@ export function GroupTab({
                 leavePreview.map((item) => (
                   <div
                     key={item.expenseId}
-                    className="rounded-lg bg-white p-2 text-xs border border-slate-200"
+                    className="rounded-lg border border-slate-200 bg-white p-2 text-xs"
                   >
                     <div className="font-semibold text-slate-900">
                       {item.title} ({formatMinor(item.amountMinor, trip.currency)})
@@ -1330,17 +1526,17 @@ export function GroupTab({
       <Modal
         open={vaultOpen}
         onClose={() => setVaultOpen(false)}
-        title="Add Ticket / Booking to Vault"
+        title="Share Photo, Ticket, or Booking"
       >
         <form onSubmit={handleAddVault} className="space-y-3">
           <div>
-            <InputLabel htmlFor="v-title">Booking title</InputLabel>
+            <InputLabel htmlFor="v-title">Title</InputLabel>
             <input
               id="v-title"
               required
               value={vTitle}
               onChange={(e) => setVTitle(e.target.value)}
-              placeholder="e.g., Shatabdi Express PNR"
+              placeholder="e.g., Shatabdi Ticket, Group Selfie, Hotel Voucher"
               className={inputCls}
             />
           </div>
@@ -1371,13 +1567,13 @@ export function GroupTab({
                 key={k}
                 type="button"
                 onClick={() => setVKind(k)}
-                className={`flex-1 min-h-10 rounded-xl text-xs font-semibold ${
+                className={`flex-1 min-h-10 rounded-xl text-xs font-semibold transition ${
                   vKind === k
-                    ? 'bg-teal-700 text-white'
-                    : 'border border-slate-200 bg-white text-slate-700'
+                    ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-bold shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                {k === 'text' ? 'PNR / Booking Code' : 'PDF or Image (<= 5 MB)'}
+                {k === 'text' ? 'PNR / Text Note' : 'Photo, PDF, or File (<= 5 MB)'}
               </button>
             ))}
           </div>
@@ -1408,7 +1604,7 @@ export function GroupTab({
             </div>
           )}
 
-          <div className="space-y-1.5 rounded-xl border border-slate-200 p-2.5">
+          <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
             <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800">
               <input
                 type="checkbox"
@@ -1419,14 +1615,14 @@ export function GroupTab({
                     setVAllowedIds([myMemberId]);
                   }
                 }}
-                className="h-4 w-4 accent-teal-700"
+                className="h-4 w-4 accent-teal-600"
               />
               Restrict visibility to specific people (default: everyone on trip)
             </label>
             {vRestrict && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {members.map((m) => (
-                  <label key={m.id} className="flex items-center gap-1 text-xs">
+                  <label key={m.id} className="flex items-center gap-1 text-xs text-slate-700">
                     <input
                       type="checkbox"
                       checked={vAllowedIds.includes(m.id)}
@@ -1437,7 +1633,7 @@ export function GroupTab({
                             : [...prev, m.id],
                         )
                       }
-                      className="h-4 w-4 accent-teal-700"
+                      className="h-4 w-4 accent-teal-600"
                     />
                     {m.displayName}
                   </label>
@@ -1676,21 +1872,26 @@ export function VaultViewerModal({
   onClose: () => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     async function load() {
       setUrl(null);
+      setDownloadUrl(null);
       setErr(null);
       if (!attachment || attachment.kind !== 'file' || !attachment.storagePath) return;
       try {
-        const signed = await dataService.getVaultFileUrl(
-          user,
-          tripId,
-          attachment.storagePath,
-        );
-        if (active) setUrl(signed);
+        const dlName = attachment.storagePath.split('/').pop() || attachment.title;
+        const [signedView, signedDl] = await Promise.all([
+          dataService.getVaultFileUrl(user, tripId, attachment.storagePath),
+          dataService.getVaultFileUrl(user, tripId, attachment.storagePath, dlName),
+        ]);
+        if (active) {
+          setUrl(signedView);
+          setDownloadUrl(signedDl);
+        }
       } catch (e) {
         if (active) setErr(e instanceof Error ? e.message : 'Failed to load file.');
       }
@@ -1711,8 +1912,30 @@ export function VaultViewerModal({
         <div className="space-y-4">
           {err && <ErrorState message={err} />}
           {attachment.kind === 'text' ? (
-            <div className="rounded-2xl border-2 border-teal-700 bg-teal-50 p-4 font-mono text-base font-bold text-slate-900 select-all">
-              {attachment.textContent}
+            <div className="space-y-3">
+              <div className="rounded-2xl border-2 border-teal-600 bg-teal-50 p-4 font-mono text-base font-bold text-slate-900 select-all">
+                {attachment.textContent}
+              </div>
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  const blob = new Blob([attachment.textContent ?? attachment.title], {
+                    type: 'text/plain;charset=utf-8',
+                  });
+                  const blobUrl = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = blobUrl;
+                  a.download = `${attachment.title.replace(/[^a-z0-9._-]+/gi, '_')}.txt`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  URL.revokeObjectURL(blobUrl);
+                }}
+              >
+                <Download className="h-4 w-4" />
+                Download Booking Note (.txt)
+              </Button>
             </div>
           ) : url ? (
             <div className="space-y-3">
@@ -1720,24 +1943,22 @@ export function VaultViewerModal({
                 <img
                   src={url}
                   alt={attachment.title}
-                  className="max-h-[60vh] w-full rounded-xl border border-slate-200 object-contain"
+                  className="max-h-[60vh] w-full rounded-xl border border-slate-200 bg-slate-50 object-contain"
                 />
               ) : (
                 <iframe
                   title={attachment.title}
                   src={url}
-                  className="h-80 w-full rounded-xl border border-slate-200"
+                  className="h-80 w-full rounded-xl border border-slate-200 bg-white"
                 />
               )}
               <a
-                href={url}
+                href={downloadUrl ?? url}
                 download={attachment.title}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-sm font-semibold text-white hover:bg-teal-800"
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-teal-600 via-emerald-600 to-cyan-600 px-4 text-sm font-bold text-white shadow-md shadow-teal-500/20 hover:brightness-110"
               >
                 <Download className="h-4 w-4" />
-                Download for Offline Gate Access
+                Download for Offline Access
               </a>
             </div>
           ) : (

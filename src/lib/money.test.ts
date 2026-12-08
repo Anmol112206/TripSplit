@@ -206,6 +206,41 @@ describe('Reference scenario (skill.md & PRD)', () => {
     expect(ledgersAfter.find((l) => l.memberId === 'aman')?.balanceMinor).toBe(0);
     expect(ledgersAfter.find((l) => l.memberId === 'riya')?.balanceMinor).toBe(0);
   });
+
+  it('charges ONLY members listed in expense shares and leaves unselected trip members at 0', () => {
+    const members = [
+      { id: 'aman' },
+      { id: 'riya' },
+      { id: 'karan' },
+      { id: 'neha' },
+    ];
+    const expenses = [
+      {
+        status: 'active' as const,
+        payerId: 'aman',
+        amountMinor: 1000,
+        // Only Aman and Riya share this coffee; Karan and Neha are NOT in shares
+        shares: [
+          { id: '1', expenseId: 'e1', memberId: 'aman', amountMinor: 500, adminOverride: false },
+          { id: '2', expenseId: 'e1', memberId: 'riya', amountMinor: 500, adminOverride: false },
+        ],
+      },
+    ];
+    const ledgers = calculateMemberLedgers(members, expenses, []);
+    const byId = Object.fromEntries(ledgers.map((l) => [l.memberId, l]));
+
+    expect(byId.aman.consumedMinor).toBe(500);
+    expect(byId.aman.balanceMinor).toBe(500);
+    expect(byId.riya.consumedMinor).toBe(500);
+    expect(byId.riya.balanceMinor).toBe(-500);
+    // Karan and Neha were not part of the expense -> completely unaffected
+    expect(byId.karan.paidMinor).toBe(0);
+    expect(byId.karan.consumedMinor).toBe(0);
+    expect(byId.karan.balanceMinor).toBe(0);
+    expect(byId.neha.paidMinor).toBe(0);
+    expect(byId.neha.consumedMinor).toBe(0);
+    expect(byId.neha.balanceMinor).toBe(0);
+  });
 });
 
 describe('Settlement edge cases', () => {
@@ -384,9 +419,10 @@ describe('Expense protection rules', () => {
       }),
     ).toBe('rejected');
 
-    // After 24h silent by Aman, majority of affected (Riya + Karan = 2 of 3) passes
+    // After 24h silent by Aman, majority of affected (Riya + Karan = 2 of 3) passes for EDITS
     expect(
       evaluateChangeRequestStatus({
+        requestType: 'edit',
         requestedByMemberId: 'riya',
         affectedMemberIds: impact.affectedMemberIds,
         worseOffMemberIds: impact.worseOffMemberIds,
@@ -396,6 +432,57 @@ describe('Expense protection rules', () => {
         ],
         createdAtIso: '2026-12-07T00:00:00Z',
         nowIso: '2026-12-08T01:00:00Z',
+      }),
+    ).toBe('approved');
+  });
+
+  it('requires unanimous acceptance from ALL involved members to delete (void) an expense', () => {
+    const affected = ['aman', 'riya', 'karan'];
+    // Even if Aman (payer) + Riya approve and 25h pass, Karan has not accepted => stays pending
+    expect(
+      evaluateChangeRequestStatus({
+        requestType: 'void',
+        requestedByMemberId: 'riya',
+        affectedMemberIds: affected,
+        worseOffMemberIds: ['aman'],
+        approvals: [
+          { memberId: 'riya', decision: 'approve' },
+          { memberId: 'aman', decision: 'approve' },
+        ],
+        createdAtIso: '2026-12-07T00:00:00Z',
+        nowIso: '2026-12-08T01:00:00Z',
+      }),
+    ).toBe('pending');
+
+    // Any single rejection from any involved member immediately blocks deletion
+    expect(
+      evaluateChangeRequestStatus({
+        requestType: 'void',
+        requestedByMemberId: 'riya',
+        affectedMemberIds: affected,
+        worseOffMemberIds: ['aman'],
+        approvals: [
+          { memberId: 'riya', decision: 'approve' },
+          { memberId: 'aman', decision: 'approve' },
+          { memberId: 'karan', decision: 'reject' },
+        ],
+        createdAtIso: '2026-12-07T00:00:00Z',
+      }),
+    ).toBe('rejected');
+
+    // Unanimous acceptance from all 3 members approves deletion
+    expect(
+      evaluateChangeRequestStatus({
+        requestType: 'void',
+        requestedByMemberId: 'riya',
+        affectedMemberIds: affected,
+        worseOffMemberIds: ['aman'],
+        approvals: [
+          { memberId: 'riya', decision: 'approve' },
+          { memberId: 'aman', decision: 'approve' },
+          { memberId: 'karan', decision: 'approve' },
+        ],
+        createdAtIso: '2026-12-07T00:00:00Z',
       }),
     ).toBe('approved');
   });
