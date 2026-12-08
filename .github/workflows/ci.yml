@@ -23,6 +23,9 @@ jobs:
         run: npm ci
 
       - name: Validate Prisma schema
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/tripsplit
+          DIRECT_URL: postgresql://ci:ci@localhost:5432/tripsplit
         run: npm run db:validate
 
       - name: TypeScript typecheck
