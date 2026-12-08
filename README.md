@@ -6,27 +6,41 @@
 
 ## Table of Contents
 
-1. [Problem Statement](#problem-statement)
-2. [Motivation and Objectives](#motivation-and-objectives)
-3. [Solution Overview & Root-Cause Engineering](#solution-overview--root-cause-engineering)
-4. [Evaluation Pillars: Security, Efficiency, Testing & Accessibility](#evaluation-pillars-security-efficiency-testing--accessibility)
-5. [Architecture Diagram](#architecture-diagram)
-6. [Data Model Diagram](#data-model-diagram)
-7. [Deployment Diagram](#deployment-diagram)
-8. [Technology Stack and Justification](#technology-stack-and-justification)
-9. [Core & Extra Features](#core--extra-features)
-10. [Complete Approach & Logic](#complete-approach--logic)
-11. [Algorithms and Their Complexity](#algorithms-and-their-complexity)
-12. [API & PostgreSQL RPC Reference](#api--postgresql-rpc-reference)
-13. [Error Handling & Failure Modes](#error-handling--failure-modes)
-14. [Project Folder Structure](#project-folder-structure)
-15. [Setup and Execution Instructions](#setup-and-execution-instructions)
-16. [Screenshots & UI Walkthrough](#screenshots--ui-walkthrough)
-17. [Limitations and Future Improvements](#limitations-and-future-improvements)
+1. [Chosen Vertical & Domain Focus](#chosen-vertical--domain-focus)
+2. [Problem Statement & Alignment](#problem-statement--alignment)
+3. [Motivation and Objectives](#motivation-and-objectives)
+4. [Solution Overview & Root-Cause Engineering](#solution-overview--root-cause-engineering)
+5. [Evaluation Criteria: Code Quality, Security, Efficiency, Testing & Accessibility](#evaluation-criteria-code-quality-security-efficiency-testing--accessibility)
+6. [Architecture Diagram](#architecture-diagram)
+7. [Data Model Diagram](#data-model-diagram)
+8. [Deployment Diagram](#deployment-diagram)
+9. [Technology Stack and Justification](#technology-stack-and-justification)
+10. [Core & Extra Features](#core--extra-features)
+11. [Approach, Logic & Complete Workflow](#approach-logic--complete-workflow)
+12. [Assumptions Made](#assumptions-made)
+13. [Algorithms and Their Complexity](#algorithms-and-their-complexity)
+14. [API & PostgreSQL RPC Reference](#api--postgresql-rpc-reference)
+15. [Error Handling & Failure Modes](#error-handling--failure-modes)
+16. [Project Folder Structure](#project-folder-structure)
+17. [Setup and Execution Instructions](#setup-and-execution-instructions)
+18. [Screenshots & UI Walkthrough](#screenshots--ui-walkthrough)
+19. [Limitations and Future Improvements](#limitations-and-future-improvements)
 
 ---
 
-## Problem Statement
+## Chosen Vertical & Domain Focus
+
+**Vertical:** **Consumer FinTech × TravelTech (Collaborative Group Travel & Shared Financial Ledger Management)**
+
+Multi-day group travel sits at the intersection of two messy real-world workflows:
+1. **Dynamic Group Coordination:** Stops change mid-trip, travel legs switch between car/train/flight, members join late or leave early, and tickets/PNRs/photos need instant access without digging through chat threads.
+2. **Ad-Hoc Peer-to-Peer Accounting:** Unlike recurring household roommates, travel groups handle high transaction velocity on spotty highway/mountain networks, uneven attendance windows, shared advance bookings, dispute risks over deleted bills, and India UPI payment verification constraints.
+
+TripSplit treats group trip finance and route coordination as a **single transactional domain**, ensuring itinerary state, shared booking files, and group ledger balances stay consistent and tamper-resistant.
+
+---
+
+## Problem Statement & Alignment
 
 Group travel breaks traditional expense-splitting apps along five concrete failure points:
 
@@ -35,6 +49,16 @@ Group travel breaks traditional expense-splitting apps along five concrete failu
 3. **Excess Transfers & Premature Settlement:** Settling bill-by-bill creates redundant bank/UPI transfers, while trusting sender-side "Mark Paid" clicks without payee verification corrupts balances.
 4. **Fragmented Logistics & Location Privacy Risk:** Stops, travel modes, tickets/photos, polls, and meetup spots end up buried in chat threads—while typical live trackers store permanent GPS trails or let passive users spy without sharing back.
 5. **Floating-Point Rounding Drift:** Computing currency splits with IEEE-754 decimal floats leaves lingering paise/cent mismatches where group ledgers fail to sum to `0`.
+
+### Problem Statement Alignment Matrix
+
+| Stated Problem Pain Point | Direct TripSplit Capability | Verification in Codebase |
+| :--- | :--- | :--- |
+| **Late joiners & early leavers unfairly charged** | Timestamp eligibility windows (`eligibleFrom`, `leftAt`) + automatic early-exit re-split preview | `checkMemberEligibility`, `computeLeaveResplitPreview` ([money.ts](file:///c:/TripSplit/src/lib/money.ts)) |
+| **Deliberate or mistaken deletion of others' expenses** | Database-locked ledger (`DELETE` blocked by RLS) + unanimous approval required for shared expense deletion | `202612070007_unanimous_delete_protection`, `evaluateChangeRequestStatus` |
+| **Confusing multi-person debts & fake "Mark Paid" clicks** | Exact bitmask-DP transfer minimization + pending payment state confirmed strictly by payee | `computeMinimumSettlement`, `rpc_create_payment`, `rpc_resolve_payment` |
+| **Scattered tickets, route changes & risky GPS tracking** | Shared Media Vault (`trip-vault`), route-linked polls (`>=50%` quorum), Leaflet map + 15-min mutual GPS | [RouteTab.tsx](file:///c:/TripSplit/src/features/trip/RouteTab.tsx), [GroupTab.tsx](file:///c:/TripSplit/src/features/trip/GroupTab.tsx), `202612070008_fresh_mutual_location` |
+| **Rounding errors & offline highway dropouts** | Integer minor units + deterministic remainder rotation + IndexedDB offline queue | `splitEqually`, [offlineQueue.ts](file:///c:/TripSplit/src/lib/offlineQueue.ts) |
 
 ---
 
@@ -66,23 +90,29 @@ Every edge case in TripSplit is solved at the schema/domain layer rather than wi
 
 ---
 
-## Evaluation Pillars: Security, Efficiency, Testing & Accessibility
+## Evaluation Criteria: Code Quality, Security, Efficiency, Testing & Accessibility
 
-### 1. Security
+### 1. Code Quality (Structure, Readability & Maintainability)
+- **Modular Feature-Sliced Organization:** UI screens live inside cohesive feature boundaries (`src/features/auth/`, `src/features/trips/`, `src/features/trip/`), completely separated from pure business rules (`src/lib/money.ts`, `src/lib/export.ts`, `src/lib/geocode.ts`), persistence adapters (`src/lib/dataService.ts`, `src/lib/offlineQueue.ts`), and shared primitives (`src/components/ui.tsx`).
+- **Unified Dual-Mode Adapter (`dataService.ts`):** Every tab invokes one clean, typed service API (`TripBundle`, `AppUser`) without branching on Supabase SQL vs. local sandbox storage inside components—making UI modules readable and trivial to swap or test.
+- **Strict Type Safety & Zero Duplicated Math:** Shared domain contracts in [src/types/domain.ts](file:///c:/TripSplit/src/types/domain.ts) pass strict `tsc -b --noEmit` with zero errors. All parsing, eligibility checks, re-splits, balance equations, and consensus votes are centralized in pure functions with concise JSDoc comments (`splitEqually`, `computeMinimumSettlement`, `evaluateChangeRequestStatus`).
+- **Predictable Performance & Maintainable Primitives:** Constant option objects (`BAR_CHART_OPTIONS`, `LINE_CHART_OPTIONS`, `CATEGORIES`) avoid render churn, shared UI components (`Modal`, `Button`, `Card`, `Badge`, `ErrorState`, `InputLabel`) enforce uniform styling and ARIA guarantees across every modal and view, and schema updates follow ordered immutable Prisma SQL migrations (`0001`–`0009`).
+
+### 2. Security
 - **Postgres RLS & `SECURITY DEFINER` RPCs:** Deployed across 9 SQL migrations (`prisma/migrations/`). Direct table mutations on `expenses`, `expense_shares`, `payments`, `change_requests`, and `audit_log` are denied by RLS; state transitions execute inside validated PostgreSQL RPC functions.
 - **CSV Formula Injection Defense (`CWE-1236`):** `csvEscape` in [src/lib/export.ts](file:///c:/TripSplit/src/lib/export.ts) prefixes formula triggers (`=`, `+`, `@`, `\t`, `\r`, and non-numeric `-` values) with `'`, while preserving valid negative currency decimals.
 - **Input Clamping & Bounds Checking:** [src/lib/geocode.ts](file:///c:/TripSplit/src/lib/geocode.ts) caps query length (`<= 120` chars) and verifies `lat` in `[-90, 90]` and `lng` in `[-180, 180]`.
 - **Masked PII, Signed URL Safety & Private Media:** Payee UPI IDs stay masked everywhere outside `rpc_get_payee_upi`; shared files live in private Supabase Storage (`trip-vault`) served via short-lived signed URLs filtered by optional `allowed_member_ids`, and [VaultViewerModal.tsx](file:///c:/TripSplit/src/features/trip/VaultViewerModal.tsx) validates `isSafePreviewUrl` (`https://`, `blob:`, or `data:image/`) before rendering media.
 - **HTTP Security Headers & Credential Hygiene:** [vercel.json](file:///c:/TripSplit/vercel.json) enforces `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Permissions-Policy: camera=(), microphone=(), geolocation=(self)`. `.gitignore` excludes `.env`, `.env.local`, `coverage/`, and `*.local`.
 
-### 2. Efficiency
+### 3. Efficiency
 - **Integer Minor-Unit Accounting:** Amounts parse strictly to safe integers (`paise`/`cents`, `1` unit for `JPY`) with zero floating-point drift.
 - **Bitmask DP + Greedy Fallback:** Optimal zero-sum subset partitioning for `n <= 16` unsettled members (`O(3^n)` via submask iteration) and `settleGroupGreedy` for `n > 16`.
 - **O(1) Middle-Stop Insertion:** Fractional `order_key` midpoints insert stops without re-indexing siblings.
 - **Dynamic Code Splitting (`React.lazy`):** Heavy tabs (`TripsHome`, `TripShell`, `RouteTab`, `ExpensesTab`, `BalancesTab`, `GroupTab`) and vendor libraries (`vendor-react`, `vendor-map`, `vendor-charts`, `vendor-supabase`) split cleanly, reducing the main app entry chunk to **`304.34 kB` (`92.73 kB` gzipped)**.
 - **Offline Sync & Deduplication:** IndexedDB (`idb`) queues expenses offline with idempotent `clientId` keys, TanStack Query deduplicates fetches alongside Supabase Realtime subscriptions, and `geocode.ts` caches resolved locations plus concurrent requests.
 
-### 3. Testing & CI Pipeline
+### 4. Testing & CI Pipeline
 - **Automated CI (`.github/workflows/ci.yml`):** Runs `npm run db:validate`, `npm run typecheck`, `npm run test:coverage`, and `npm run build` on every push and pull request targeting `main`.
 - **42/42 Automated Tests Passing Across 10 Test Suites (`vitest run --coverage`):**
   - `src/lib/money.test.ts` (**16 tests**, `100%` function coverage): Currency minor-unit parsing/formatting, remainder rotation invariants, exact split validation, eligibility boundaries, early-leave re-split previews, zero-sum ledgers, bitmask DP cycle cancellation, and unanimous `void` vs 24h `edit` rules.
@@ -97,7 +127,52 @@ Every edge case in TripSplit is solved at the schema/domain layer rather than wi
   - `src/features/trip/VaultViewerModal.test.tsx` (**1 test**): Blocking unsafe `javascript:` preview URLs while rendering validated signed `https://` URLs.
 - **Verified Live Localhost Browser Pass:** Verified end-to-end across desktop (`1440x900`) and mobile (`390x844`) viewports with zero uncaught console or page errors.
 
-### 4. Accessibility
+#### Latest Verified Check & Coverage Output
+
+| Check Command | Scope | Result |
+| :--- | :--- | :--- |
+| `npm run db:validate` | Prisma schema validation (`prisma/schema.prisma`) | **Passed** (`The schema at prisma\schema.prisma is valid`) |
+| `npm run typecheck` | Strict TypeScript check (`tsc -b --noEmit`) | **Passed** (0 errors) |
+| `npm run test:coverage` | All unit, sandbox, service, UI & a11y suites (`vitest run --coverage`) | **Passed** (**10/10 files**, **42/42 tests**) |
+| `npm run build` | Typecheck + Vite production build (`tsc -b && vite build`) | **Passed** (`1792 modules`, `index-DrsKqsa9.js` `304.34 kB` / `92.73 kB` gzip) |
+
+```text
+ RUN  v3.2.7 C:/TripSplit
+      Coverage enabled with v8
+
+ ✓ src/lib/geocode.test.ts (5 tests) 121ms
+ ✓ src/lib/localSandbox.test.ts (7 tests) 85ms
+ ✓ src/lib/money.test.ts (16 tests) 58ms
+ ✓ src/lib/export.test.ts (3 tests) 55ms
+ ✓ src/lib/offlineQueue.test.ts (1 test) 9ms
+ ✓ src/lib/dataService.test.ts (2 tests) 15ms
+ ✓ src/features/trip/VaultViewerModal.test.tsx (1 test) 221ms
+ ✓ src/components/ui.test.tsx (4 tests) 612ms
+ ✓ src/features/trip/RouteTab.test.tsx (1 test) 900ms
+ ✓ src/features/trip/ExpensesTab.test.tsx (2 tests) 1016ms
+
+ Test Files  10 passed (10)
+      Tests  42 passed (42)
+
+ % Coverage report from v8
+------------------|---------|----------|---------|---------|--------------------
+File              | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+------------------|---------|----------|---------|---------|--------------------
+All files         |    54.2 |    68.25 |      50 |    54.2 |
+ components       |   81.51 |    83.87 |      80 |   81.51 |
+  ui.tsx          |   81.51 |    83.87 |      80 |   81.51 | ...186-194,197-202
+ lib              |   52.73 |    67.27 |   47.79 |   52.73 |
+  dataService.ts  |    10.1 |    19.56 |    7.69 |    10.1 | ...-1430,1433-1442
+  export.ts       |   81.25 |       60 |      80 |   81.25 | 103-116,122-131
+  geocode.ts      |   96.69 |    66.66 |     100 |   96.69 | ...154,168,171-172
+  localSandbox.ts |    65.5 |     66.5 |   59.61 |    65.5 | ...-1982,2008-2012
+  money.ts        |   87.09 |    84.31 |     100 |   87.09 | ...682-683,698-699
+  offlineQueue.ts |   90.62 |     87.5 |   83.33 |   90.62 | 33-35
+  supabase.ts     |      95 |        0 |     100 |      95 | 24
+------------------|---------|----------|---------|---------|--------------------
+```
+
+### 5. Accessibility
 - **Skip Links & Live Announcements:** [TripsHome.tsx](file:///c:/TripSplit/src/features/trips/TripsHome.tsx) and [TripShell.tsx](file:///c:/TripSplit/src/features/trip/TripShell.tsx) include `sr-only focus:not-sr-only` skip-to-content navigation links; status notices in [ExpensesTab.tsx](file:///c:/TripSplit/src/features/trip/ExpensesTab.tsx) use `role="status" aria-live="polite"`.
 - **44px Minimum Touch Targets:** Buttons, tabs, filters, and modal close icons use `min-h-11` / `min-w-11` with `touch-action: manipulation`.
 - **Accessible Focus-Trapped Modals (`Modal` in [src/components/ui.tsx](file:///c:/TripSplit/src/components/ui.tsx)):** Full `Escape`-key dismissal, outside-backdrop dismissal, `Tab`/`Shift+Tab` focus trapping, focus restoration to the triggering element on close, body scroll lock, and `aria-labelledby` heading bindings.
@@ -249,7 +324,9 @@ flowchart LR
 
 ---
 
-## Complete Approach & Logic
+## Approach, Logic & Complete Workflow
+
+### Architectural Approach & Core Logic
 
 1. **Dual-Mode Adapter Pattern:** All UI components communicate strictly through `dataService` ([src/lib/dataService.ts](file:///c:/TripSplit/src/lib/dataService.ts)), which routes seamlessly between Supabase RPCs/Realtime (live mode) and `localSandbox` (`localStorage` + `BroadcastChannel` in sandbox/test mode).
 2. **State Consistency & Real-Time Reconciliation:** `TripShell` loads a complete `TripBundle` via TanStack Query and subscribes to `postgres_changes` (or `BroadcastChannel`). Mutations either return immediately or resolve through optimistic locks (`version`) before invalidating `['trip-bundle', tripId]`.
@@ -258,6 +335,38 @@ flowchart LR
    - **Money/split edits** run `analyzeExpenseChangeImpact`: if only the actor is affected, applies immediately; otherwise creates an `edit` `ChangeRequest` tracking `worseOffMemberIds`. Approves when all worse-off members + one non-requester approve, or after 24h with `>50%` affected majority + non-requester approval and zero worse-off rejections.
    - **Delete (`void`) requests** enforce strict unanimous approval across 100% of `affectedMemberIds` with no 24h auto-approval bypass.
 4. **Geocoding Pipeline:** Resolves `KNOWN_PLACES` hubs (exact & comma-split city) in `0ms` -> deduplicates in-flight async calls -> queries `Open-Meteo` -> `Photon` -> `Nominatim`, preventing React StrictMode double-fetch drops and rate-limit bursts.
+
+### How the Solution Works (Complete End-to-End Workflow)
+
+```mermaid
+flowchart LR
+  S1["1. Auth & Trip Creation (Email/Guest/Sandbox -> Origin & Dest Geo)"] --> S2["2. Group & Eligibility (Join Code / Email Invite -> eligibleFrom Window)"]
+  S2 --> S3["3. Route & Media (Leaflet Map, Leg Modes & Shared Vault)"]
+  S3 --> S4["4. Expense Logging (Integer Splits, Offline Queue & Receipts)"]
+  S4 --> S5["5. Consensus Protection (Edits & Unanimous Void Approval)"]
+  S5 --> S6["6. Settlement (Bitmask DP -> UPI QR -> Payee Confirm)"]
+  S6 --> S7["7. Close & Export (Charts, CSV Statement & Print PDF)"]
+```
+
+1. **Step 1 — Authentication & Trip Initialization:** Users sign in via Email/Password, Guest Anonymous auth, or one-click Local Sandbox (`AuthScreen`). Creating a trip (`TripsHome`) specifies trip name, origin, destination, dates, base currency, and optional budget. `dataService.createTrip` concurrently resolves origin & destination coordinates (`geocodePlaceWithTimeout`) and saves both initial route stops (`order_key` `1000` and `2000`) plus connecting leg (`car`) inside Postgres/Sandbox.
+2. **Step 2 — Team Onboarding & Eligibility Windows:** Admins invite friends via shareable `/join/:code` link, 6-character code, or email (`rpc_invite_member_by_email` either adds registered profiles directly or queues an auto-claimed pending invite). Members joining before `startDate` get `eligibleFrom = null` (included in advance bookings); later joiners get `eligibleFrom = joinedAt` and are excluded by default from earlier bills.
+3. **Step 3 — Route Coordination, Polls & Shared Media Vault:** On `RouteTab`, any unpinned stop is auto-geocoded once without blocking renders; teammates reorder stops via drag-and-drop/arrows, insert stops in `O(1)` using midpoint `order_key`, switch leg travel modes (`rpc_update_leg_mode` with optimistic `version` checks), and vote in route-tied polls (`>=50%` quorum -> 1-tap route application). Travelers upload tickets/PDFs/photos/PNRs (`<= 5 MB`) into `trip-vault` visible to all members by default or scoped by allow-list.
+4. **Step 4 — Live Tracking & Expense Capture:** For meetups, travelers drop `"Meet Here"` rally pins and can opt into mutual live GPS sharing (`live_locations` enforced via 15-minute mutual RLS). On `ExpensesTab`, expenses default to eligible participants and integer-unit `splitEqually` (with remainder rotation) or validated `exact` allocations. When offline, expenses queue safely in IndexedDB (`idb`) and flush idempotently on reconnect.
+5. **Step 5 — Tamper-Resistant Expense Protection & Audit Trail:** Direct SQL updates/deletes on shared money rows are blocked by RLS. Deleting an expense involving anyone else triggers a `void` change request requiring unanimous `approve` votes from **every involved member**; any single `reject` locks the expense active, and every vote/action logs to `audit_log`. If a member leaves (`markMemberLeft`), subsequent expenses preview and atomically re-split.
+6. **Step 6 — Minimum-Transfer Settlement & Payee Confirmation:** `calculateMemberLedgers` aggregates active expenses and confirmed payments so all member balances sum to `0`. `computeMinimumSettlement` runs bitmask DP (`n <= 16`) to produce minimum transfers. Debtors view masked payee UPIs revealed on demand (`rpc_get_payee_upi`) alongside a browser-rendered UPI QR code and Copy buttons; balances adjust only when the payee explicitly clicks **Confirm** on Incoming Tracker.
+7. **Step 7 — Close, Analytics & Statement Export:** Admins can lock the trip (`closeTrip`, erasing ephemeral live locations), review `Doughnut` / `Bar` / `Line` Chart.js breakdowns and budget caps (80% / 100% alerts), share WhatsApp reminders, export formula-safe CSV statements (`CWE-1236` hardened), or print PDF summaries.
+
+---
+
+## Assumptions Made
+
+- **Single Base Currency per Trip:** All expenses and settlements within a trip share one chosen currency (`INR`, `USD`, `EUR`, `GBP`, `JPY`, `THB`, `AED`, `SGD`) with exact integer minor units (`100` minor units/unit, `1` for `JPY`) to avoid volatile live FX drift inside ledgers.
+- **Deterministic Non-Zero-Remainder Fairness:** When `amountMinor % n !== 0`, extra single paise/cents are assigned deterministically by `rotationFromKey(clientId)` rather than manual rounding overrides so repeated views never shift cents.
+- **Consistent UTC Timestamp Ordering:** Expense timestamps and member `joinedAt` / `eligibleFrom` / `leftAt` boundaries rely on UTC ISO-8601 timestamps normalized by the database/client; local display uses browser locale formatting.
+- **Foreground Browser Location Scope:** Because standard web apps cannot keep background GPS sockets open reliably after a tab closes, mutual live location updates operate while the TripSplit tab remains open in the foreground (`15s` throttle, `15m` Postgres expiry).
+- **Direct Payee Verification Over Unverified UPI Deep Links:** Per NPCI UPI guidelines (Sept 2026 clause 7.9), TripSplit renders a standard in-person QR + copyable UPI ID without invoking `upi://` intent buttons, assuming payees manually confirm receipt before ledger settlement.
+- **Public Geocoding Availability with Graceful Fallback:** Route auto-pinning assumes client network reachability to `Open-Meteo` / `Photon` / `Nominatim` for lesser-known towns, while major hubs resolve offline via `KNOWN_PLACES` and manual fallback remains available in the stop list.
+- **Small-to-Medium Travel Party Sizes for Exact Optimal Partitions:** Optimal `O(3^n)` subset DP assumes `<= 16` simultaneous unsettled members (`balanceMinor !== 0`), seamlessly handing off larger events to `O(n^2 log n)` greedy matching.
 
 ---
 
